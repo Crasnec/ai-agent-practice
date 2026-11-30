@@ -2,6 +2,7 @@
 import contextlib
 import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -9,7 +10,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from agent_workflow import MAX_STEPS, Step, Plan, make_plan, verify, execute_plan, main
+from agent_workflow import MAX_STEPS, Step, Plan, make_plan, verify, execute_plan, print_execution, main
 
 
 class AgentWorkflowTests(unittest.TestCase):
@@ -18,7 +19,7 @@ class AgentWorkflowTests(unittest.TestCase):
         self.assertEqual([s.name for s in plan.steps], ["find_notice", "add_numbers"])
 
     def test_plan_only_does_not_run_tool(self):
-        with patch("agent_workflow.dispatch", side_effect=AssertionError("DO_NOT_EXECUTE")):
+        with patch("agent_workflow.execute_plan", side_effect=AssertionError("DO_NOT_EXECUTE")):
             with contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(main(["plan"]), 0)
             self.assertIn("[PLAN_ONLY]", output.getvalue())
@@ -53,11 +54,30 @@ class AgentWorkflowTests(unittest.TestCase):
         self.assertTrue(verify(step, correct)[0])
 
     def test_failed_search_has_not_run_trace_output(self):
-        from agent_workflow import print_execution
         with contextlib.redirect_stdout(io.StringIO()) as output:
             print_execution(execute_plan(make_plan("missing")))
         self.assertIn("[NOT_RUN] step=2; tool=add_numbers", output.getvalue())
         self.assertIn("status=HOLD; completed=1/2", output.getvalue())
+
+    def test_missing_notice_file_reports_hold_and_skips_calculation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            missing_notice = Path(folder) / "missing.md"
+            with patch("tool_calling.DEFAULT_DOC", missing_notice):
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(main(["run", "--scenario", "combined"]), 2)
+        self.assertIn("status=FAIL; check=FileNotFoundError", output.getvalue())
+        self.assertIn("[NOT_RUN] step=2; tool=add_numbers", output.getvalue())
+        self.assertIn("[FINAL] status=HOLD", output.getvalue())
+        self.assertNotIn("[RESULT] sum=", output.getvalue())
+
+    def test_malformed_tool_results_can_be_reported(self):
+        for scenario in ("combined", "math"):
+            with self.subTest(scenario=scenario):
+                report = execute_plan(make_plan(scenario), runner=lambda request: None)
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    print_execution(report)
+                self.assertIn("status=FAIL; check=도구 결과 형식 또는 오류", output.getvalue())
+                self.assertIn("[FINAL] status=HOLD", output.getvalue())
 
     def test_math_finishes(self):
         report = execute_plan(make_plan("math", -5, 7))

@@ -78,7 +78,7 @@ def execute_plan(plan: Plan, runner: Callable[[ToolRequest], dict] = dispatch) -
         try:
             result = runner(request)
             ok, reason = verify(step, result)
-        except (ValueError, TypeError, KeyError) as exc:
+        except (OSError, ValueError, TypeError, KeyError) as exc:
             ok, reason, result = False, type(exc).__name__, {}
         status = "PASS" if ok else "FAIL"
         trace.append({"index": index, "tool": step.name, "status": status, "reason": reason, "result": result})
@@ -101,6 +101,8 @@ def print_execution(report: dict) -> None:
     for row in report["trace"]:
         print(f"[STEP {row['index']}] {row['tool']} status={row['status']}; check={row['reason']}")
         result = row["result"]
+        if not isinstance(result, dict):
+            continue
         if row["tool"] == "find_notice":
             print(f"[EVIDENCE] found={result.get('found', False)}; source={result.get('source', '(none)')}")
         elif row["tool"] == "add_numbers":
