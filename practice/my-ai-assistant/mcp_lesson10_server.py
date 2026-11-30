@@ -3,15 +3,19 @@
 Never print to stdout in server process: stdout is reserved for MCP messages.
 No API keys, network operations, arbitrary file paths or write tools.
 """
+from typing import Annotated
+
 from mcp.server.fastmcp import FastMCP
+from pydantic import Field
 from mcp_lesson10_logic import add_numbers as safe_add, find_notice as safe_find
 from mcp_lesson10_logic import public_notice, lesson_prompt
 
 mcp = FastMCP("Lesson10ReadOnly")
+StrictInt = Annotated[int, Field(strict=True)]
 
 
 @mcp.tool()
-def add_numbers(a: int, b: int) -> dict:
+def add_numbers(a: StrictInt, b: StrictInt) -> dict:
     """Add two bounded integers (no side effects)."""
     return safe_add(a, b)
 

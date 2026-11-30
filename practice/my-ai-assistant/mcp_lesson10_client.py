@@ -18,7 +18,8 @@ class ToolResultError(Exception):
     """MCP transport succeeded, but the returned Tool result was an error."""
 
 
-async def run(action: str, a: int, b: int, query: str, topic: str) -> None:
+async def run(action: str, a: int, b: int, query: str, topic: str) -> bool | None:
+    """Return False for a Tool error so the SDK session can close normally."""
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
@@ -36,7 +37,7 @@ async def run(action: str, a: int, b: int, query: str, topic: str) -> None:
                 print("[MCP_RESULT] " + str(result.structuredContent or result.content))
                 if result.isError:
                     print("[MCP_TOOL_ERROR] 도구가 오류 결과를 반환했습니다. 통신 성공과 작업 성공은 다릅니다.")
-                    raise ToolResultError("MCP Tool failed")
+                    return False
                 print("[MCP_TOOL_OK] 정상 도구 결과")
                 return
             if action == "search":
@@ -45,7 +46,7 @@ async def run(action: str, a: int, b: int, query: str, topic: str) -> None:
                 print("[MCP_RESULT] " + str(result.structuredContent or result.content))
                 if result.isError:
                     print("[MCP_TOOL_ERROR] 도구가 오류 결과를 반환했습니다. 통신 성공과 작업 성공은 다릅니다.")
-                    raise ToolResultError("MCP Tool failed")
+                    return False
                 print("[MCP_TOOL_OK] 정상 도구 결과")
                 return
             if action == "resource":
@@ -77,7 +78,8 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("검색어 길이는 1~100자입니다.")
         if args.action == "prompt" and not 1 <= len(args.topic.strip()) <= 80:
             raise ValueError("topic 길이는 1~80자입니다.")
-        asyncio.run(run(args.action, args.a, args.b, args.query, args.topic))
+        if asyncio.run(run(args.action, args.a, args.b, args.query, args.topic)) is False:
+            raise ToolResultError("MCP Tool failed")
         print("[MCP] 실제 로컬 서버 통신 완료; model_api_calls=0")
         return 0
     except ValueError as exc:
