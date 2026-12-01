@@ -2,7 +2,7 @@
 
 Windows PowerShell · Python 3.12 · Offline synthetic classroom lab with an approval-gated LIVE adapter. Do not use the generated documents or any model output as safety guidance or work authorization.
 
-Student guide (13 steps, Korean): [book/chapter15/chapter15_ex.md](https://github.com/GilbertMoon/ai-agent-engineering-book/blob/docs/chapter15-safety-platform-lab/book/chapter15/chapter15_ex.md). Instructor checklist: chapter15.md, section "교수자 준비 체크리스트".
+Student guide (13 steps, Korean): [book/chapter15/chapter15_ex.md](https://github.com/GilbertMoon/ai-agent-engineering-book/blob/main/book/chapter15/chapter15_ex.md). Instructor checklist: chapter15.md, section "교수자 준비 체크리스트".
 
 ## Startup
 
