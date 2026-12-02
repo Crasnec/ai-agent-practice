@@ -22,7 +22,7 @@ Use three terminals in this directory:
 
 ```powershell
 ./.venv/Scripts/python.exe -m uvicorn app:app --host 127.0.0.1 --port 8000
-./.venv/Scripts/python.exe -m streamlit run dashboard.py --server.address 127.0.0.1 --server.port 8501
+./.venv/Scripts/python.exe -m streamlit run dashboard.py --server.address 127.0.0.1 --server.port 8501 --server.headless true
 ./.venv/Scripts/python.exe scripts/smoke_test.py
 ```
 

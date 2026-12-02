@@ -162,6 +162,18 @@ class ApiContractTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 404)
 
+    def test_ready_warns_when_nothing_is_searchable(self):
+        connection = MagicMock()
+        connection.__enter__.return_value.execute.return_value.fetchone.return_value = {"n": 0}
+        with patch.object(api, "db", return_value=connection), patch.object(api, "require_mode", return_value="OFFLINE"):
+            body = self.client.get("/ready").json()
+        self.assertEqual((body["status"], body["searchable_documents"]), ("db_ready", 0))
+        self.assertIn("warning", body)
+        connection.__enter__.return_value.execute.return_value.fetchone.return_value = {"n": 4}
+        with patch.object(api, "db", return_value=connection), patch.object(api, "require_mode", return_value="OFFLINE"):
+            body = self.client.get("/ready").json()
+        self.assertNotIn("warning", body)
+
     def test_system_error_is_sanitized(self):
         with patch.object(api, "db", side_effect=RuntimeError("private connection string")):
             response = self.client.get("/ready")

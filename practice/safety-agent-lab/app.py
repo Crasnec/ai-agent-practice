@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, StringConstraints
 import psycopg
 
 from agent import run
-from common import BudgetExceeded, Conflict, Missing, ModeBlocked, db, require_mode, usage
+from common import BudgetExceeded, Conflict, Missing, ModeBlocked, db, processing_version, require_mode, usage
 from pipeline import activate_version, deactivate, ingest
 
 class UTF8JSONResponse(JSONResponse):
@@ -99,12 +99,20 @@ def health():
 @app.get("/ready", responses={403: ERRORS[403], 503: ERRORS[503]})
 def ready():
     mode = require_mode()
+    version = processing_version()
     try:
         with db() as connection:
-            connection.execute("SELECT 1 FROM documents LIMIT 1")
+            searchable = connection.execute(
+                "SELECT count(*) AS n FROM documents d JOIN versions v ON v.id=d.active_version"
+                " WHERE v.processing_version=%s AND v.status='READY'", (version,)).fetchone()["n"]
     except Exception:
         raise HTTPException(503, "Local database is unavailable.") from None
-    return {"status": "db_ready", "mode": mode}
+    result = {"status": "db_ready", "mode": mode, "processing_version": version, "searchable_documents": searchable}
+    if not searchable:
+        # An empty DB or a server started with a different LAB_CHUNKING/model answers every
+        # question with an abstention; say so instead of looking healthy.
+        result["warning"] = "No active documents match this server's processing_version; check the folder, LAB_CHUNKING and seeding."
+    return result
 
 
 @app.post("/agent/run", responses={code: ERRORS[code] for code in (403, 422, 429, 503)})

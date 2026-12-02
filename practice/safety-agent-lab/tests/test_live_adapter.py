@@ -411,7 +411,7 @@ class ProviderEmbeddingTests(unittest.TestCase):
     def test_embedding_response_is_reserved_validated_and_metered(self):
         client = MagicMock()
         client.embeddings.create.return_value = self.embedding(common.VECTOR_SIZE, 2)
-        with patch.dict(os.environ, dict(APPROVED_ENV, LAB_MODE="REAL_DATA")),                 patch.object(common, "openai_client", return_value=client),                 patch.object(common, "reserve_usage") as reserve, patch.object(common, "record_usage"),                 patch.object(common, "_reserve_tokens", return_value=41) as tokens,                 patch.object(common, "_settle_tokens") as settle:
+        with patch.dict(os.environ, dict(APPROVED_ENV, LAB_MODE="REAL_DATA", LAB_CHUNKING="baseline")),                 patch.object(common, "openai_client", return_value=client),                 patch.object(common, "reserve_usage") as reserve, patch.object(common, "record_usage"),                 patch.object(common, "_reserve_tokens", return_value=41) as tokens,                 patch.object(common, "_settle_tokens") as settle:
             vectors = common.embed(["ab", "한국"], "query_embedding_calls", "f" * 32)
             self.assertEqual(len(vectors), 2)
             reserve.assert_called_once_with("query_embedding_calls", "f" * 32)
