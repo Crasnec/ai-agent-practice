@@ -33,6 +33,22 @@ CREATE TABLE IF NOT EXISTS chunks (
   FOREIGN KEY(version_id,page) REFERENCES pages(version_id,page),
   UNIQUE(version_id,page,chunk_index)
 );
+-- Chapter 15 FIX-05/06/07 (additive migration). Rows created before it keep their meaning:
+-- a version is READY, a page is plain text and a chunk is a baseline text chunk.
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'READY';
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS pages_total int;
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS pages_done int NOT NULL DEFAULT 0;
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS detail jsonb NOT NULL DEFAULT '{}';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid='public.versions'::regclass AND conname='versions_status_check') THEN
+    ALTER TABLE versions ADD CONSTRAINT versions_status_check CHECK(status IN ('PROCESSING','READY','FAILED'));
+  END IF;
+END $$;
+ALTER TABLE pages ADD COLUMN IF NOT EXISTS page_type text NOT NULL DEFAULT 'text';
+ALTER TABLE pages ADD COLUMN IF NOT EXISTS analysis jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE chunks ADD COLUMN IF NOT EXISTS content_type text NOT NULL DEFAULT 'text';
+ALTER TABLE chunks ADD COLUMN IF NOT EXISTS chunking_strategy text NOT NULL DEFAULT 'baseline';
+ALTER TABLE chunks ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}';
 CREATE TABLE IF NOT EXISTS pipeline_runs (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   document_id text NOT NULL, action text NOT NULL, status text NOT NULL,

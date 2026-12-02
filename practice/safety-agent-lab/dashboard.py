@@ -57,9 +57,14 @@ def select_evaluation(runs, dataset_sha, run_id=None):
 def agent_tab():
     question = st.text_area("질문")
     profile = st.selectbox("실행 프로필", ["improved", "baseline"], key="agent_profile")
+    routed = st.multiselect("검색 카테고리 지정(표·차트·OCR 질문용, 비우면 기존 Lab code 규칙)",
+                            ["fall", "equipment", "management", "accidents"], key="agent_categories")
     if st.button("검색 및 답변"):
         st.session_state.pop("last_agent_result", None)
-        result = show_request("POST", "/agent/run", json={"question": question, "profile": profile})
+        body = {"question": question, "profile": profile}
+        if routed:
+            body["categories"] = routed
+        result = show_request("POST", "/agent/run", json=body)
         if result is not None:
             st.session_state["last_agent_result"] = result
     result = st.session_state.get("last_agent_result")
@@ -80,6 +85,8 @@ def agent_tab():
         st.caption(f"오류 분류: {result['error']}")
     st.dataframe(result.get("citations", []))
     with st.expander("검색 근거 및 MCP 호출"):
+        st.dataframe([{k: hit.get(k) for k in ("document_id", "version", "page", "content_type", "chunking_strategy",
+                                               "score", "content")} for hit in result.get("hits", [])])
         st.json(result.get("hits", []))
         st.json(result.get("steps", []))
     if trace:
@@ -130,6 +137,16 @@ def data_tab():
     docs = show_request("GET", "/documents")
     if docs is not None:
         st.dataframe(docs)
+        ids = [row["id"] for row in docs]
+        if ids:
+            chosen = st.selectbox("버전·처리 상태 조회", ids, key="version_doc")
+            versions = show_request("GET", "/documents/" + quote(chosen, safe="") + "/versions")
+            if versions is not None:
+                st.caption("status: PROCESSING(처리 중)·FAILED(중단, 재실행 시 이어서 처리)·READY(활성화 가능). "
+                           "processing_version의 page-char/structure/adaptive가 청킹 전략이다.")
+                st.dataframe([{k: v.get(k) for k in ("id", "status", "pages_done", "pages_total", "chunks",
+                                                     "content_types", "processing_version", "created_at")}
+                              for v in versions])
     history = show_request("GET", "/pipeline/runs")
     if history is not None:
         st.dataframe(history)

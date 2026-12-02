@@ -2,7 +2,7 @@
 
 Windows PowerShell · Python 3.12 · Offline synthetic classroom lab with an approval-gated LIVE adapter. Do not use the generated documents or any model output as safety guidance or work authorization.
 
-Student guide (13 steps, Korean): [book/chapter15/chapter15_ex.md](https://github.com/GilbertMoon/ai-agent-engineering-book/blob/main/book/chapter15/chapter15_ex.md). Instructor checklist: chapter15.md, section "교수자 준비 체크리스트".
+Lecture (Korean, every exercise with expected result before and interpretation after running): [PART 1 — PDF data engineering and RAG](https://github.com/GilbertMoon/ai-agent-engineering-book/blob/main/book/chapter15/chapter15_part1.md) · [PART 2 — DataOps, MCP, Agent, LLMOps](https://github.com/GilbertMoon/ai-agent-engineering-book/blob/main/book/chapter15/chapter15_part2.md). Earlier 13-step summary: [chapter15_ex.md](https://github.com/GilbertMoon/ai-agent-engineering-book/blob/main/book/chapter15/chapter15_ex.md). Instructor checklist: chapter15.md, section "교수자 준비 체크리스트".
 
 ## Startup
 
@@ -13,6 +13,8 @@ From this directory, run the following. Stop if any verification port is occupie
 ./scripts/setup.ps1 -Backend Local -PgBin 'C:/Program Files/PostgreSQL/18/bin'
 ./.venv/Scripts/python.exe scripts/seed.py
 ```
+
+A second checkout can run beside the first with its own port: `./scripts/setup.ps1 -Backend Local -DbPort 55433` (the port is stored in `.lab/db.json`; 55432 stays the default).
 
 The native path needs pgvector installed in the selected PostgreSQL installation. It creates a separate cluster, DB and login under this checkout. The optional Docker path is `./scripts/setup.ps1 -Backend Docker`; it uses a checkout-specific Compose project. Do not remove its volume to recover from a command error. Database setup is local-only. Keep the generated `.env` private. To keep a setup log, `./scripts/setup.ps1 ... *>&1 | Tee-Object setup.log` works in Windows PowerShell 5.1 and PowerShell 7.
 
@@ -39,6 +41,35 @@ Run the first two commands in separate terminals. Open `http://127.0.0.1:8000/do
 ```
 
 Compare the profiles with the same data and SHA. Baseline searches the first requested category, improved searches all requested categories. Reference coverage requires every expected document/version/page in the union of selected per-tool results, with at most five hits per tool. This measure is distinct from global Hit@5.
+
+## Six PDF types, adaptive chunking and large PDFs (Chapter 15 FIX-04…FIX-09)
+
+Run these in a **separate checkout** (`-DbPort 55433`): the extra documents share the four categories with the 12-question classroom set.
+
+```powershell
+./.venv/Scripts/python.exe -m pip install -r requirements-ocr.txt      # optional local OCR (RapidOCR)
+./.venv/Scripts/python.exe scripts/generate_pdf_types.py               # 8 synthetic PDFs, ground truth, 30 questions
+./.venv/Scripts/python.exe scripts/pdf_types_lab.py verify             # extraction vs ground truth
+./.venv/Scripts/python.exe scripts/pdf_types_lab.py compare            # baseline / improved / advanced
+./.venv/Scripts/python.exe scripts/large_pdf_lab.py run                # limits, partial failure, resume, rollback
+```
+
+| Setting | Values | Effect |
+|---|---|---|
+| `LAB_CHUNKING` | `baseline` (default) · `improved` · `advanced` | Level 1 page windows 700/100 (unchanged) · Level 2 heading/paragraph/sentence · Level 3 per element: table rows with headers, chart points, image OCR + caption, page OCR, footnotes. Part of `processing_version`, so versions of different strategies never mix. |
+| `LAB_OCR` | `auto` · `rapidocr` · `off` | Advanced only. Without an engine scanned pages/images get status `UNAVAILABLE` instead of empty text. OCR results keep per-line confidence (`LAB_OCR_MIN_CONFIDENCE`, default 0.80). |
+| `LAB_EMBEDDING_MODEL` | `hash-v1` (default) · `hash-v2` · `hash-ko-v1` | `hash-ko-v1` adds Hangul character bigrams so Korean particles (`배치도에서` vs `배치도`) still overlap. Still lexical, not multilingual. |
+| `LAB_LIMIT_PROFILE` | `classroom` (default) · `large` | classroom: 10 MiB / 80 pages / 1000 chunks / 30 s, one transaction. large: 100 MiB / 200 pages / 10000 chunks / 900 s / 400 embedding calls per run, 20-page batches that commit separately; a failed run leaves a `FAILED` version that the next run resumes; only `READY` versions can be activated. `LAB_TIME_LIMIT_SECONDS` may only shorten the limit. `LAB_FAIL_AFTER_PAGE` injects a failure for rehearsal (synthetic data only). |
+
+Supported and not supported: ruled tables (`find_tables`; merged cells are kept empty, never filled), vector bar charts (values from the axis scale), raster charts (`RASTER_NOT_PARSED`), images (position, caption, OCR text; shapes/colours/spatial relations need an approved vision model), scanned pages (OCR; no deskew), two-column reading order, footnotes. Results of every run are written to `data/results/`.
+
+Instructor-made synthetic PDFs (for example `data/manual_test/table_test.pdf`) are refused in OFFLINE because they lack the fixture marker. Register them explicitly instead of disabling the check; the registration is bound to the SHA-256:
+
+```powershell
+./.venv/Scripts/python.exe scripts/register_synthetic.py data/manual_test/table_test.pdf --by instructor --how "PyMuPDF script, fictional table" --confirm-synthetic
+```
+
+The API accepts optional explicit routing for non-lab-code questions: `POST /agent/run {"question": "...", "categories": ["equipment"]}`. OFFLINE then answers with the deterministic key-value reader (`reader.py`, not an LLM); without `categories` the original behaviour (lab-code rule, no search otherwise) is unchanged. `evaluate.py <file> --route-category` sends each question's category. `scripts/pdf_types_lab.py export-eval` writes `data/results/extended-v1.resolved.json` with this database's version IDs for `evaluate.py`.
 
 ## Modes and approvals
 

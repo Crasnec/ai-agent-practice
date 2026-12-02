@@ -10,8 +10,10 @@ from mcp.client.stdio import stdio_client
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from mcp_client import server
 
+PORT=8000
+
 def check(method,path,status,**kw):
-    response=requests.request(method,"http://127.0.0.1:8000"+path,timeout=45,**kw)
+    response=requests.request(method,f"http://127.0.0.1:{PORT}"+path,timeout=45,**kw)
     assert response.status_code==status,(path,response.status_code,status)
     print(f"{method} {path}: {status}")
     return response.json()
@@ -33,7 +35,9 @@ async def tools():
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--mcp-only",action="store_true")
+    parser.add_argument("--port",type=int,default=8000)
     args=parser.parse_args()
+    PORT=args.port
     if not args.mcp_only:
         for p in ("/health","/ready","/documents","/pipeline/runs","/traces","/evaluations","/openapi.json"):
             check("GET",p,200)

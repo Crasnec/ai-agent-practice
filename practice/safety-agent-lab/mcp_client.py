@@ -15,7 +15,7 @@ SERVER = Path(__file__).with_name("mcp_server.py").resolve()
 PASSTHROUGH = (
     "READ_DATABASE_URL", "LAB_MODE", "LAB_PROCESSING_PROFILE", "LAB_CHUNK_SIZE",
     "LAB_CHUNK_OVERLAP", "LAB_EMBEDDING_MODEL", "LAB_MIN_SCORE", "LAB_DATA_DIR",
-    "LAB_MAX_QUERY_CALLS", "LAB_DATA", "LAB_DATA_APPROVAL_FILE",
+    "LAB_MAX_QUERY_CALLS", "LAB_DATA", "LAB_DATA_APPROVAL_FILE", "LAB_CHUNKING", "LAB_OCR",
 )
 # Provider settings reach the MCP subprocess only in approved provider modes.
 PROVIDER_PASSTHROUGH = (

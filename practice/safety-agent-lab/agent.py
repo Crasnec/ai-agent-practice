@@ -38,7 +38,7 @@ def _supported_answer(categories, hits):
         for hit in hits:
             if hit.get("category") != category:
                 continue
-            code = pattern.fullmatch(hit["content"].strip())
+            code = pattern.fullmatch(" ".join(hit["content"].split()))  # structure-aware chunks keep line breaks
             if code:
                 matches.append((code[1], hit))
         if len({code for code, _ in matches}) != 1:
@@ -57,8 +57,22 @@ def _persist(question, result):
         )
 
 
-async def run(question, profile="improved"):
+def _read_structured(question, hits):
+    """Explicitly routed questions: deterministic key-value reader over ranked hits."""
+    from reader import answer
+
+    ranked = sorted(hits, key=lambda hit: -float(hit.get("score", 0)))
+    value, hit, _rank = answer(question, ranked)
+    if value is None:
+        return None, []
+    return value, [{key: hit[key] for key in ("document_id", "version", "page")}]
+
+
+async def run(question, profile="improved", categories=None):
     mode = current_mode()
+    if categories is not None and (not isinstance(categories, list) or len(categories) > len(CATEGORIES)
+                                   or any(c not in CATEGORIES for c in categories)):
+        raise ValueError("Invalid categories")
     if mode == "LIVE":
         # Approved model path: Responses API tool calling over the same MCP tools.
         from live_agent import run as live_run
@@ -72,7 +86,12 @@ async def run(question, profile="improved"):
         raise ValueError("Invalid profile")
     trace_id = uuid.uuid4().hex
     start = time.perf_counter()
-    categories = _categories(question)
+    routed = list(dict.fromkeys(categories or []))
+    lab_categories = _categories(question)
+    # Lab-code questions keep the original rule. Other questions are searched only when the
+    # caller routes them to categories explicitly; otherwise they abstain without searching.
+    structured = not lab_categories and bool(routed)
+    categories = lab_categories or routed
     planned = categories[:1] if profile == "baseline" else categories
     result = {
         "trace_id": trace_id, "status": "success", "mode": mode, "profile": profile,
@@ -90,9 +109,15 @@ async def run(question, profile="improved"):
                 {"tool": f"search_{category}", "hits": sum(h["category"] == category for h in hits)}
                 for category in planned
             ]
-            codes, citations = _supported_answer(categories, hits)
-            if codes:
-                result.update(answer=", ".join(codes), abstained=False, citations=citations)
+            if structured:
+                value, citations = _read_structured(question, hits)
+                result["reader"] = "offline_extractive_key_value"
+                if value is not None:
+                    result.update(answer=value, abstained=False, citations=citations)
+            else:
+                codes, citations = _supported_answer(categories, hits)
+                if codes:
+                    result.update(answer=", ".join(codes), abstained=False, citations=citations)
         except Exception:
             await asyncio.to_thread(record_usage, "failed_calls", trace_id)
             result.update(status="failed", answer="", abstained=False, error="search_failed")

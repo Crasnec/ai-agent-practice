@@ -23,7 +23,7 @@ FIXTURE_SUBJECT = "SAFETY_AGENT_SYNTHETIC_FIXTURE"
 VECTOR_SIZE = 1536
 CALL_KINDS = ("ingestion_embedding_calls", "query_embedding_calls", "llm_generation_calls")
 USAGE_KINDS = CALL_KINDS + ("failed_calls", "retry_calls", "input_tokens", "output_tokens")
-EMBEDDING_MODELS = ("hash-v1", "hash-v2")
+EMBEDDING_MODELS = ("hash-v1", "hash-v2", "hash-ko-v1")
 MODES = ("OFFLINE", "REAL_DATA", "LIVE")
 DATA_SOURCES = ("synthetic", "approved_real")
 DATA_PERMISSIONS = ("local_processing", "external_embedding", "external_llm")
@@ -156,10 +156,70 @@ def profile():
     return size, overlap, model
 
 
+CHUNKING_STRATEGIES = ("baseline", "improved", "advanced")
+CHUNKING_TAGS = {"baseline": "page-char-v2", "improved": "structure-v1", "advanced": "adaptive-v1"}
+
+
+def chunking_strategy():
+    strategy = os.getenv("LAB_CHUNKING", "baseline").strip().lower()
+    if strategy not in CHUNKING_STRATEGIES:
+        raise ValueError("LAB_CHUNKING must be baseline, improved or advanced.")
+    return strategy
+
+
 def processing_version():
+    """Documents, versions and searches are matched on this string. Baseline keeps the original
+    value; advanced also records the OCR engine because it changes what is extracted."""
     size, overlap, model = profile()
     prefix = "OFFLINE" if current_mode() == "OFFLINE" else "PROVIDER"
-    return f"{prefix}:page-char-v2:{size}:{overlap}:{model}:{VECTOR_SIZE}"
+    strategy = chunking_strategy()
+    tag = CHUNKING_TAGS[strategy]
+    if strategy == "advanced":
+        from ocr import engine_name
+        tag += f"+ocr-{engine_name()}"
+    return f"{prefix}:{tag}:{size}:{overlap}:{model}:{VECTOR_SIZE}"
+
+
+# Limits are never removed, only chosen per mode. "classroom" is the original behaviour
+# (one transaction per document). "large" processes page batches that commit separately,
+# can resume after a failure and becomes searchable only after explicit activation.
+LIMIT_PROFILES = {
+    "classroom": {"max_bytes": 10 * 1024 * 1024, "max_pages": 80, "max_chunks": 1000, "time_limit": 30,
+                  "embed_batch": 32, "page_batch": None, "max_embedding_calls": 100},
+    "large": {"max_bytes": 100 * 1024 * 1024, "max_pages": 200, "max_chunks": 10000, "time_limit": 900,
+              "embed_batch": 32, "page_batch": 20, "max_embedding_calls": 400},
+}
+
+
+def limits():
+    name = os.getenv("LAB_LIMIT_PROFILE", "classroom").strip().lower()
+    if name not in LIMIT_PROFILES:
+        raise ValueError("LAB_LIMIT_PROFILE must be classroom or large.")
+    result = dict(LIMIT_PROFILES[name], name=name)
+    override = os.getenv("LAB_TIME_LIMIT_SECONDS", "").strip()
+    if override:  # may only shorten the profile limit (used to rehearse an interrupted run)
+        seconds = int(override)
+        if not 1 <= seconds <= result["time_limit"]:
+            raise ValueError("LAB_TIME_LIMIT_SECONDS must be between 1 and the profile limit.")
+        result["time_limit"] = seconds
+    return result
+
+
+def synthetic_registry():
+    """Instructor-registered synthetic PDFs: {sha256: entry}. Lives under the data directory."""
+    path = data_root() / "synthetic-registry.json"
+    if not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        raise ValueError("synthetic-registry.json is not valid JSON.") from None
+    entries = {}
+    for row in payload.get("documents", []):
+        if (isinstance(row, dict) and row.get("confirmed_synthetic") is True
+                and re.fullmatch(r"[0-9a-f]{64}", str(row.get("sha256", ""))) and str(row.get("registered_by", "")).strip()):
+            entries[row["sha256"]] = row
+    return entries
 
 
 def data_root():
@@ -215,6 +275,11 @@ def offline_vector(text, model):
     tokens = re.findall(r"[^\W_]+", text.casefold())
     if not tokens:
         raise ValueError("No searchable tokens.")
+    if model == "hash-ko-v1":
+        # Korean attaches particles to words ("배치도에서" vs "배치도"); whole-word hashing then
+        # finds no overlap. Adding Hangul character bigrams lets the stems still match.
+        tokens = tokens + [token[i:i + 2] for token in tokens if re.search("[가-힣]", token)
+                           for i in range(len(token) - 1)]
     for token in tokens:
         digest = hashlib.sha256(f"{model}:{token}".encode()).digest()
         vector[int.from_bytes(digest[:4], "big") % VECTOR_SIZE] += 1

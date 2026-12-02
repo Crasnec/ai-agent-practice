@@ -11,7 +11,19 @@ STATE = ROOT / ".lab"
 MARKER = STATE / "db.json"
 CLUSTER = STATE / "pg"
 ENV = ROOT / ".env"
-PORT = 55432
+DEFAULT_PORT = 55432
+
+
+def lab_port():
+    """The DB port is fixed per checkout: CLI/env on first setup, then the ownership marker."""
+    if MARKER.exists():
+        return int(json.loads(MARKER.read_text(encoding="utf-8")).get("port", DEFAULT_PORT))
+    port = int(os.getenv("LAB_DB_PORT", DEFAULT_PORT))
+    if not 1024 <= port <= 65535:
+        raise RuntimeError("LAB_DB_PORT must be between 1024 and 65535")
+    return port
+
+
 PROJECT = "safety-lab-" + hashlib.sha256(str(ROOT).encode()).hexdigest()[:12]
 
 def run(args, **kwargs):
@@ -23,12 +35,13 @@ def owned(meta):
 
 def setup(backend, bin_path):
     STATE.mkdir(exist_ok=True)
+    PORT = lab_port()
     if not MARKER.exists():
         if ENV.exists() or CLUSTER.exists():
             raise RuntimeError("Existing DB state has no ownership marker; use a clean checkout.")
         with socket.socket() as s:
             s.bind(("127.0.0.1", PORT))
-        meta = {"backend": backend, "pg_bin": str(Path(bin_path).resolve()), "project": PROJECT}
+        meta = {"backend": backend, "pg_bin": str(Path(bin_path).resolve()), "project": PROJECT, "port": PORT}
         if not owned(meta):
             raise RuntimeError("Unexpected lab directory")
         password = secrets.token_hex(24)
@@ -48,7 +61,7 @@ def setup(backend, bin_path):
     if (writer.hostname, writer.port, writer.path, writer.username) != ("127.0.0.1",PORT,"/safety","safety_writer") or (reader.hostname,reader.port,reader.path,reader.username)!=("127.0.0.1",PORT,"/safety","safety_reader"):
         raise RuntimeError("Setup accepts only this lab's local DB endpoints")
     if backend == "Docker":
-        docker_env = {**os.environ, "POSTGRES_PASSWORD": cfg["DB_PASSWORD"]}
+        docker_env = {**os.environ, "POSTGRES_PASSWORD": cfg["DB_PASSWORD"], "LAB_DB_PORT": str(PORT)}
         run(["docker","compose","-p",PROJECT,"up","-d","--wait"], env=docker_env)
     else:
         pg = Path(meta["pg_bin"])

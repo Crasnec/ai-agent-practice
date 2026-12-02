@@ -181,6 +181,8 @@ def main():
     parser.add_argument("dataset", type=Path)
     parser.add_argument("--profile", choices=("baseline", "improved"), default="improved")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--route-category", action="store_true",
+                        help="send each question's category as explicit routing (extended PDF-type set)")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
@@ -193,12 +195,17 @@ def main():
             message += ": " + ", ".join(fields)
         print(message, file=sys.stderr)
         return 2
+    known = ("fall", "equipment", "management", "accidents")
+    routes = {q.question: [q.category] for q in dataset.questions if q.category in known} if args.route_category else {}
     with requests.Session() as session:
         session.trust_env = False
 
         def post(question, profile):
+            body = {"question": question, "profile": profile}
+            if question in routes:
+                body["categories"] = routes[question]
             response = session.post(f"http://127.0.0.1:{args.port}/agent/run",
-                                    json={"question": question, "profile": profile},
+                                    json=body,
                                     timeout=(3, 90), allow_redirects=False)
             if 300 <= response.status_code < 400:
                 raise requests.HTTPError(response=response)

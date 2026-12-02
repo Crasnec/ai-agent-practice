@@ -10,7 +10,14 @@ from agent import run
 from common import BudgetExceeded, Conflict, Missing, ModeBlocked, db, require_mode, usage
 from pipeline import activate_version, deactivate, ingest
 
+class UTF8JSONResponse(JSONResponse):
+    """Declare UTF-8 explicitly: Windows PowerShell 5.1 Invoke-RestMethod otherwise decodes
+    Korean text in JSON responses as ISO-8859-1 (for example "건" shown as "ê±´")."""
+    media_type = "application/json; charset=utf-8"
+
+
 app = FastAPI(
+    default_response_class=UTF8JSONResponse,
     title="Safety Agent Lab",
     description=("Local classroom lab. OFFLINE output is deterministic. REAL_DATA/LIVE run only after "
                  "separate data and model approvals. No output can be used as safety guidance."),
@@ -23,6 +30,9 @@ Category = Literal["fall", "equipment", "management", "accidents"]
 class Question(BaseModel):
     question: Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=3000)]
     profile: Literal["baseline", "improved"] = "improved"
+    # Optional explicit routing for non-lab-code questions (tables, charts, OCR ...).
+    # OFFLINE answers them with the deterministic key-value reader; omitted = original behaviour.
+    categories: list[Category] | None = Field(default=None, max_length=4)
 
     model_config = {"json_schema_extra": {"examples": [
         {"question": "What are the fall and management lab codes?", "profile": "improved"}
@@ -61,7 +71,7 @@ ERRORS = {
 
 def domain_error(code, detail):
     async def handler(_request: Request, _error: Exception):
-        return JSONResponse(status_code=code, content={"detail": detail})
+        return UTF8JSONResponse(status_code=code, content={"detail": detail})
     return handler
 
 
@@ -78,7 +88,7 @@ for error_type, code, detail in (
 
 @app.exception_handler(Exception)
 async def unexpected_error(_request: Request, _error: Exception):
-    return JSONResponse(status_code=500, content={"detail": "Internal lab error."})
+    return UTF8JSONResponse(status_code=500, content={"detail": "Internal lab error."})
 
 
 @app.get("/health")
@@ -99,9 +109,9 @@ def ready():
 
 @app.post("/agent/run", responses={code: ERRORS[code] for code in (403, 422, 429, 503)})
 async def agent(q: Question):
-    result = await run(q.question, q.profile)
+    result = await run(q.question, q.profile, q.categories)
     if result["status"] == "failed":
-        return JSONResponse(
+        return UTF8JSONResponse(
             status_code=503,
             content={"status": "failed", "detail": "Agent run failed.",
                      "error": result.get("error", "search_failed"),
@@ -124,7 +134,11 @@ def versions(doc: Identifier):
         if not connection.execute("SELECT 1 FROM documents WHERE id=%s", (doc,)).fetchone():
             raise Missing()
         return connection.execute(
-            "SELECT id,sha256,processing_version,created_at FROM versions WHERE document_id=%s ORDER BY id",
+            """SELECT v.id,v.sha256,v.processing_version,v.created_at,v.status,v.pages_total,v.pages_done,
+                      v.detail,(SELECT count(*) FROM chunks c WHERE c.version_id=v.id) AS chunks,
+                      (SELECT jsonb_object_agg(content_type,n) FROM (SELECT content_type,count(*) AS n FROM chunks c
+                        WHERE c.version_id=v.id GROUP BY content_type) t) AS content_types
+               FROM versions v WHERE v.document_id=%s ORDER BY v.id""",
             (doc,),
         ).fetchall()
 

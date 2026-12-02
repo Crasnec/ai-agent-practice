@@ -24,11 +24,12 @@ def search(category, query, top_k=5, candidate_version=None, *, trace_id=None):
             SELECT * FROM (
               SELECT d.id AS document_id,d.title,d.source_url,d.category,
                      v.id AS version,v.sha256,v.processing_version,ch.page,ch.content,
-                     1-(ch.embedding <=> %s::vector) AS score,ch.chunk_index
+                     1-(ch.embedding <=> %s::vector) AS score,ch.chunk_index,
+                     ch.content_type,ch.chunking_strategy,ch.metadata
               FROM documents d JOIN versions v ON v.document_id=d.id
               JOIN chunks ch ON ch.version_id=v.id
               WHERE d.category=%s AND v.processing_version=%s
-                AND v.id=COALESCE(%s,d.active_version)
+                AND v.id=COALESCE(%s,d.active_version) AND v.status='READY'
             ) AS matches
             WHERE score >= %s
             ORDER BY score DESC, document_id, version, page, chunk_index LIMIT %s
