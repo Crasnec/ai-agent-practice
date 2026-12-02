@@ -66,7 +66,9 @@ def text_metrics(expected_lines, extracted):
             break
         position = found + len(squash(line))
     hangul = lambda s: sum("가" <= ch <= "힣" for ch in s)  # noqa: E731
+    ew, xw = expected.split(), extracted.split()
     return {
+        "wer": round(lev(ew, xw) / max(len(ew), 1), 4),
         "cer": round(lev(" ".join(expected.split()), " ".join(extracted.split())) / max(len(" ".join(expected.split())), 1), 4),
         "cer_ignoring_spaces": round(lev(e, x) / max(len(e), 1), 4),
         "missing_chars": sum(missing.values()), "missing_sample": "".join(sorted(missing.elements()))[:30],
@@ -216,12 +218,14 @@ def chunk_stats(versions):
 
     with db() as connection:
         rows = connection.execute(
-            "SELECT content_type,count(*) AS n,sum(octet_length(content)) AS bytes,max(length(content)) AS longest"
+            "SELECT content_type,count(*) AS n,sum(octet_length(content)) AS bytes,max(length(content)) AS longest,"
+            "round(avg(length(content))) AS mean_chars,min(length(content)) AS shortest"
             " FROM chunks WHERE version_id = ANY(%s) GROUP BY content_type ORDER BY content_type", (versions,)).fetchall()
         sample = connection.execute(
             "SELECT content FROM chunks c JOIN versions v ON v.id=c.version_id WHERE v.id = ANY(%s)"
             " AND v.document_id='TYPE-TEXT-KO' ORDER BY c.page,c.chunk_index LIMIT 1", (versions,)).fetchone()
-    return ({r["content_type"]: {"chunks": r["n"], "utf8_bytes": int(r["bytes"]), "longest_chars": r["longest"]} for r in rows},
+    return ({r["content_type"]: {"chunks": r["n"], "utf8_bytes": int(r["bytes"]), "longest_chars": r["longest"],
+                                 "shortest_chars": r["shortest"], "mean_chars": int(r["mean_chars"])} for r in rows},
             sample["content"] if sample else None)
 
 
@@ -263,6 +267,7 @@ def metrics(rows):
         "answerable_accuracy": rate(sum(r["correct"] for r in ans), len(ans)),
         "evidence_accuracy": rate(sum(r["evidence_correct"] for r in ans), len(ans)),
         "hit_at_1": rate(sum(r["rank"] == 1 for r in ans), len(ans)),
+        "hit_at_3": rate(sum(r["rank"] is not None and r["rank"] <= 3 for r in ans), len(ans)),
         "hit_at_5": rate(sum(r["rank"] is not None for r in ans), len(ans)),
         "mrr": rate(sum(1 / r["rank"] for r in ans if r["rank"]), len(ans)),
         "element_hit_at_1": rate(sum(r["element_rank"] == 1 for r in ans), len(ans)),

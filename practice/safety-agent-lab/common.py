@@ -175,8 +175,10 @@ def processing_version():
     strategy = chunking_strategy()
     tag = CHUNKING_TAGS[strategy]
     if strategy == "advanced":
-        from ocr import engine_name
+        from ocr import engine_name, settings_tag
         tag += f"+ocr-{engine_name()}"
+        if engine_name() != "none" and settings_tag():
+            tag += f"-{settings_tag()}"
     return f"{prefix}:{tag}:{size}:{overlap}:{model}:{VECTOR_SIZE}"
 
 

@@ -106,6 +106,18 @@ class ChunkingTests(unittest.TestCase):
         with patch.dict(os.environ, {"LAB_CHUNKING": "semantic"}), self.assertRaises(ValueError):
             common.chunking_strategy()
 
+    def test_ocr_preprocessing_is_part_of_processing_version(self):
+        import ocr
+        env = {"LAB_MODE": "OFFLINE", "LAB_CHUNKING": "advanced", "LAB_OCR": "rapidocr"}
+        with patch.object(ocr, "engine_name", return_value="rapidocr"):
+            with patch.dict(os.environ, env):
+                os.environ.pop("LAB_OCR_PAD", None); os.environ.pop("LAB_OCR_UNCLIP", None)
+                self.assertIn("+ocr-rapidocr-pad40-unclip1.8:", common.processing_version())
+            with patch.dict(os.environ, dict(env, LAB_OCR_PAD="0", LAB_OCR_UNCLIP="1.6")):
+                self.assertIn("+ocr-rapidocr:", common.processing_version())
+            with patch.dict(os.environ, dict(env, LAB_OCR_PAD="500")), self.assertRaises(ValueError):
+                common.processing_version()
+
     def test_korean_hash_model_matches_particle_forms(self):
         cos = lambda a, b: sum(x * y for x, y in zip(a, b))  # noqa: E731
         q, d = "배치도에서 D는", "제어반 배치도 (fictional)"
