@@ -162,6 +162,15 @@ class ApiContractTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 404)
 
+    def test_validation_error_declares_utf8_and_keeps_body(self):
+        response = self.client.post("/agent/run", json={"question": "   "})
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.headers["content-type"], "application/json; charset=utf-8")
+        self.assertEqual(response.json()["detail"][0]["type"], "string_too_short")
+        response = self.client.post("/agent/run", json={"question": "안전", "categories": ["재무"]})
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("재무", response.content.decode("utf-8"))
+
     def test_ready_warns_when_nothing_is_searchable(self):
         connection = MagicMock()
         connection.__enter__.return_value.execute.return_value.fetchone.return_value = {"n": 0}

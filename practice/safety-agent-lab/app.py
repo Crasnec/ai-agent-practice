@@ -2,6 +2,8 @@
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints
 import psycopg
@@ -84,6 +86,12 @@ for error_type, code, detail in (
     (psycopg.Error, 503, "Local database is unavailable."),
 ):
     app.add_exception_handler(error_type, domain_error(code, detail))
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request: Request, error: RequestValidationError):
+    # Same body as FastAPI's default 422, but with charset=utf-8 like every other response.
+    return UTF8JSONResponse(status_code=422, content={"detail": jsonable_encoder(error.errors())})
 
 
 @app.exception_handler(Exception)
