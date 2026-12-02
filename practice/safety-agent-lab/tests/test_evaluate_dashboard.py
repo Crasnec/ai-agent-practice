@@ -150,7 +150,8 @@ class DashboardTests(unittest.TestCase):
             return response
 
         with patch("requests.Session.request", side_effect=fake_request):
-            ui = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "dashboard.py"))
+            ui = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "dashboard.py"),
+                                  default_timeout=60)  # first run in a new venv imports Streamlit cold
             ui.run()
             self.assertFalse(ui.exception)
             self.assertIn("HTTP 503", ui.error[0].value)
