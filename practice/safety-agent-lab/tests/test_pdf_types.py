@@ -150,6 +150,44 @@ class ReaderTests(unittest.TestCase):
         self.assertFalse(reader.matches("2 026-12-10", "2026-12-10"))
 
 
+class OcrAnswerPolicyTests(unittest.TestCase):
+    """R1: OCR segmentation artefacts must not become answers; text-layer evidence is untouched."""
+
+    def hit(self, content, kind="ocr_text", low=None, **extra):
+        return dict({"content": content, "content_type": kind, "document_id": "D", "page": 1,
+                     "metadata": {"low_confidence_lines": low if low is not None else []}}, **extra)
+
+    def test_split_values_from_ocr_are_withheld(self):
+        for content, question, reason in (
+            ("Due dat e: 20 26-12-1 0", "What is the corrective action due date?", "ocr_digit_split"),
+            ("구역: B -03", "점검 보고서 구역은?", "ocr_code_split"),
+            ("B: 비상정지 (ST OP)", "제어반 배치도에서 B는?", "ocr_word_fragment"),
+        ):
+            with self.subTest(content=content):
+                review = {}
+                hits = [self.hit(content + "\n점검 보고서 제어반 배치도 corrective action")]
+                self.assertEqual(reader.answer(question, hits, review), (None, None, None))
+                self.assertEqual(review["withheld"][0]["reason"], reason)
+
+    def test_clean_ocr_values_and_text_layer_still_answer(self):
+        self.assertEqual(reader.answer("점검 보고서 문서번호는?", [self.hit("점검 보고서\n문서번호:OCR-2026-015")])[0], "OCR-2026-015")
+        self.assertEqual(reader.answer("점검 보고서 구역은?", [self.hit("점검 보고서\n구역: B -03", kind="text")])[0], "B -03")
+        self.assertEqual(reader.answer("Who is the owner?", [self.hit("Owner: Scaffold crew")])[0], "Scaffold crew")
+
+    def test_low_confidence_source_line_is_withheld_and_next_hit_used(self):
+        review = {}
+        hits = [self.hit("점검 보고서\n완료: 6건", low=["완료: 6건"]), self.hit("점검 보고서 완료: 6건", kind="text", page=2)]
+        value, hit, rank = reader.answer("점검 보고서 완료 건수는?", hits, review)
+        self.assertEqual((value, hit["page"], rank), ("6건", 2, 2))
+        self.assertEqual(review["withheld"][0]["reason"], "ocr_low_confidence_line")
+
+    def test_policy_off_restores_previous_behaviour(self):
+        with patch.dict(os.environ, {"LAB_OCR_ANSWER_POLICY": "off"}):
+            self.assertEqual(reader.answer("점검 보고서 구역은?", [self.hit("점검 보고서\n구역: B -03")])[0], "B -03")
+        with patch.dict(os.environ, {"LAB_OCR_ANSWER_POLICY": "maybe"}), self.assertRaises(ValueError):
+            reader.ocr_policy()
+
+
 class LimitAndRegistryTests(unittest.TestCase):
     def test_limit_profiles_never_unlimited(self):
         with patch.dict(os.environ, {"LAB_LIMIT_PROFILE": "classroom"}):
@@ -196,6 +234,16 @@ class RoutedAgentTests(unittest.TestCase):
         self.assertEqual(search.await_args.args[0], ["equipment"])
         self.assertEqual((result["answer"], result["abstained"]), ("8", False))
         self.assertEqual(result["citations"], [{"document_id": "TYPE-TABLE", "version": 7, "page": 1}])
+        self.assertEqual(result["evidence_review"]["source"], "table_row")
+
+    def test_routed_ocr_split_value_abstains_with_reason(self):
+        hit = {"document_id": "TYPE-SCAN", "version": 3, "page": 1, "category": "management", "score": 0.3,
+               "content_type": "ocr_text", "content": "점검 보고서\n구역: B -03", "metadata": {"low_confidence_lines": []}}
+        with patch.object(agent, "search_tools", AsyncMock(return_value=[hit])):
+            result = asyncio.run(agent.run("점검 보고서 구역은?", "improved", ["management"]))
+        self.assertTrue(result["abstained"])
+        self.assertEqual(result["abstain_reason"], "ocr_value_unverified")
+        self.assertEqual(result["evidence_review"]["withheld"][0]["value"], "B -03")
 
     def test_unrouted_question_still_does_not_search(self):
         with patch.object(agent, "search_tools", AsyncMock()) as search:

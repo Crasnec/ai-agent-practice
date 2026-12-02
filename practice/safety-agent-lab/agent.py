@@ -62,10 +62,11 @@ def _read_structured(question, hits):
     from reader import answer
 
     ranked = sorted(hits, key=lambda hit: -float(hit.get("score", 0)))
-    value, hit, _rank = answer(question, ranked)
+    review = {}
+    value, hit, _rank = answer(question, ranked, review)
     if value is None:
-        return None, []
-    return value, [{key: hit[key] for key in ("document_id", "version", "page")}]
+        return None, [], review
+    return value, [{key: hit[key] for key in ("document_id", "version", "page")}], review
 
 
 async def run(question, profile="improved", categories=None):
@@ -110,10 +111,14 @@ async def run(question, profile="improved", categories=None):
                 for category in planned
             ]
             if structured:
-                value, citations = _read_structured(question, hits)
+                value, citations, review = _read_structured(question, hits)
                 result["reader"] = "offline_extractive_key_value"
+                # Evidence review: which evidence type answered, and any OCR values withheld.
+                result["evidence_review"] = review
                 if value is not None:
                     result.update(answer=value, abstained=False, citations=citations)
+                elif review.get("withheld"):
+                    result["abstain_reason"] = "ocr_value_unverified"
             else:
                 codes, citations = _supported_answer(categories, hits)
                 if codes:

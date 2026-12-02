@@ -77,6 +77,13 @@ def agent_tab():
         st.warning(result.get("answer", "근거가 부족해 답변을 보류했습니다."))
     else:
         st.success(result.get("answer", ""))
+    review = result.get("evidence_review") or {}
+    if review.get("source") in ("ocr_text", "image"):
+        st.info("OCR로 읽은 근거입니다. 원본 이미지와 대조해 확인하세요(교육용 합성 자료).")
+    if review.get("withheld"):
+        st.warning("OCR 인식 오류가 의심되는 근거는 답변에 쓰지 않았습니다: "
+                   + ", ".join(f"{w['document_id']} p{w['page']} '{w['value']}' ({w['reason']})"
+                               for w in review["withheld"]))
     trace = result.get("trace_id")
     calls = (result.get("usage") or {}).get("llm_generation_calls", 0) if result.get("mode") == "LIVE" else 0
     st.caption(f"Trace: {trace} · {result.get('latency_ms', '미측정')}ms · 모드 {result.get('mode', 'OFFLINE')} · "

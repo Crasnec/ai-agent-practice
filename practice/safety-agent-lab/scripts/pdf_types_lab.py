@@ -243,7 +243,8 @@ def run_questions(strategy):
         types = {(e["document_id"], e["page"], e["content_type"]) for e in q["expected_evidence"]}
         rank = next((i for i, h in enumerate(hits, 1) if (h["document_id"], h["page"]) in expected), None)
         element_rank = next((i for i, h in enumerate(hits, 1) if (h["document_id"], h["page"], h["content_type"]) in types), None)
-        value, hit, _ = answer(q["question"], hits)
+        review = {}
+        value, hit, _ = answer(q["question"], hits, review)
         answered = value is not None
         correct = matches(value, q["expected_answer"]) if q["answerable"] else not answered
         rows.append({
@@ -254,6 +255,7 @@ def run_questions(strategy):
             "rank": rank, "element_rank": element_rank,
             "top1": {k: hits[0][k] for k in ("document_id", "page", "content_type")} | {"score": round(float(hits[0]["score"]), 4)} if hits else None,
             "search_ms": round(elapsed, 1),
+            "withheld": review.get("withheld", []),
         })
     return rows
 
@@ -273,6 +275,8 @@ def metrics(rows):
         "element_hit_at_1": rate(sum(r["element_rank"] == 1 for r in ans), len(ans)),
         "abstention_accuracy": rate(sum(r["abstained"] for r in una), len(una)),
         "false_answer_rate": rate(sum(not r["abstained"] and not r["correct"] for r in rows), len(rows)),
+        "ocr_withheld_questions": sum(bool(r.get("withheld")) for r in rows),
+        "answerable_abstained": sum(r["answerable"] and r["abstained"] for r in rows),
         "mean_search_ms": round(sum(r["search_ms"] for r in rows) / len(rows), 1),
         "denominators": {"all": len(rows), "answerable": len(ans), "unanswerable": len(una)},
     }

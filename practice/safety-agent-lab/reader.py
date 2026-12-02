@@ -93,12 +93,72 @@ def read(question, hit):
     return max(matched, key=lambda kv: position(kv[0]))[1]
 
 
-def answer(question, hits):
-    """Scan hits in rank order; the first readable hit gives the answer and the citation."""
+OCR_TYPES = ("ocr_text", "image")
+# OCR segmentation artefacts that make a value unreliable even at high confidence
+# (measured: "B -03" 0.889, "20 26-12-1 0" 0.916, "ST OP" 0.948 vs a correct line at 0.906).
+DIGIT_SPLIT = re.compile(r"\d\s+\d")
+CODE_SPLIT = re.compile(r"[^\W_]\s+[-/]\s*[^\W_]|[^\W_]\s*[-/]\s+[^\W_]")
+LATIN = re.compile(r"[A-Za-z]+")
+
+
+def ocr_policy():
+    import os
+
+    value = os.getenv("LAB_OCR_ANSWER_POLICY", "verify").strip().lower()
+    if value not in ("verify", "off"):
+        raise ValueError("LAB_OCR_ANSWER_POLICY must be verify or off.")
+    return value
+
+
+def ocr_value_issue(value, hit):
+    """Why an answer read from OCR text should not be used, or None if it may be used.
+
+    Text-layer evidence is never checked. OCR evidence is withheld when the value shows a
+    segmentation artefact or its source line was flagged low-confidence. Confidence alone is
+    not used: the measured confidence of wrong OCR lines overlapped with correct ones.
+    """
+    if hit.get("content_type") not in OCR_TYPES or ocr_policy() == "off":
+        return None
+    if DIGIT_SPLIT.search(value):
+        return "ocr_digit_split"
+    if CODE_SPLIT.search(value):
+        return "ocr_code_split"
+    words = value.split()
+    for left, right in zip(words, words[1:]):
+        if LATIN.fullmatch(left.strip("()")) and LATIN.fullmatch(right.strip("()")) and \
+                min(len(left.strip("()")), len(right.strip("()"))) <= 2:
+            return "ocr_word_fragment"
+    low = (hit.get("metadata") or {}).get("low_confidence_lines")
+    if isinstance(low, list):
+        source = [line for line in hit.get("content", "").split("\n") if value in line]
+        if source and all(line in low for line in source):
+            return "ocr_low_confidence_line"
+    return None
+
+
+def answer(question, hits, review=None):
+    """Scan hits in rank order; the first readable, usable hit gives the answer and citation.
+
+    review (optional dict) receives what was withheld: {"withheld": [{rank, document_id,
+    page, content_type, value, reason}], "source": content type of the used evidence}.
+    """
+    withheld = []
     for rank, hit in enumerate(hits, 1):
         value = read(question, hit)
-        if value is not None:
-            return value, hit, rank
+        if value is None:
+            continue
+        issue = ocr_value_issue(value, hit)
+        if issue:
+            withheld.append({"rank": rank, "document_id": hit.get("document_id"), "page": hit.get("page"),
+                             "content_type": hit.get("content_type"), "value": value, "reason": issue})
+            continue
+        if review is not None:
+            review.update(withheld=withheld, source=hit.get("content_type"),
+                          ocr_review_required=bool((hit.get("metadata") or {}).get("review_required"))
+                          or hit.get("content_type") in OCR_TYPES)
+        return value, hit, rank
+    if review is not None:
+        review.update(withheld=withheld, source=None, ocr_review_required=False)
     return None, None, None
 
 
