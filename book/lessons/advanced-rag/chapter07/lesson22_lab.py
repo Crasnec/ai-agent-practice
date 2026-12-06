@@ -61,6 +61,7 @@ class State(TypedDict,total=False):
     used:list[str]
     hits:list[dict]
     trace:list[dict]
+    evidence_trace:list[dict]
     selected:str
     answer:str
     sources:list[dict]
@@ -90,7 +91,9 @@ def execute(s):
     result=json.loads(msg.content)
     merged={h["chunk_id"]:h for h in s["hits"]}
     for h in result.get("hits",[]): merged.setdefault(h["chunk_id"],h)
+    provenance=[{key:h[key] for key in ("document_id","source","page","version","chunk_id")} for h in result.get("hits",[])]
     return {"calls":n,"used":[*s["used"],name],"hits":list(merged.values()),
+            "evidence_trace":[*s.get("evidence_trace",[]),{"call_id":call_id,"tool":name,"sources":provenance}],
             "reason":"TOOL_ERROR" if result.get("error") in ("PERMANENT","INVALID_ARGS","UNKNOWN_TOOL") else "",
             "trace":[*s["trace"],{"tool":name,"call_id":call_id,"k":k,
             "error":result.get("error"),"candidate_count":len(merged)}]}
@@ -129,7 +132,7 @@ def run(q,budget=2,fault="none"):
     if type(budget) is not int or not 1<=budget<=2 or fault not in ("none","transient","permanent","citation"):
         raise ValueError("invalid budget or fault")
     initial={"question":q,"search_question":L19.rewrite(q),"budget":budget,"fault":fault,
-             "calls":0,"used":[],"hits":[],"trace":[],"reason":""}
+             "calls":0,"used":[],"hits":[],"trace":[],"evidence_trace":[],"reason":""}
     return {**GRAPH.invoke(initial,config={"recursion_limit":12}),"mode":"FIXTURE","model_api_calls":0}
 def tool_demo(name,q):
     call={"name":name,"args":{"query":q,"k":1},"id":"demo-1"}

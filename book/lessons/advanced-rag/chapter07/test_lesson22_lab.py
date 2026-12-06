@@ -58,3 +58,24 @@ class Lesson22Tests(unittest.TestCase):
         self.assertEqual(len(r["rows"]),5)
         self.assertTrue(all(x["answer_correct"] and x["evidence_ids_correct"] and x["abstention_correct"] for x in r["rows"]))
         self.assertEqual(r["model_api_calls"],0)
+
+    def test_tool_call_provenance(self):
+        r=run("안전대 실제 수량과 관리 절차")
+        self.assertEqual(len(r["evidence_trace"]),r["calls"])
+        self.assertEqual([x["call_id"] for x in r["evidence_trace"]],[x["call_id"] for x in r["trace"]])
+        for item in r["evidence_trace"]:
+            for src in item["sources"]:
+                self.assertTrue(all(k in src for k in ("document_id","source","page","version","chunk_id")))
+        self.assertTrue(any(item["sources"] for item in r["evidence_trace"]))
+
+    def test_error_has_no_fabricated_provenance(self):
+        r=run("안전대 실제 수량",fault="permanent")
+        self.assertEqual(r["sources"],[])
+        self.assertEqual(r["evidence_trace"][0]["sources"],[])
+        self.assertEqual(r["evidence_trace"][0]["call_id"],"call-1")
+
+    def test_rejected_citation_retains_search_audit_only(self):
+        r=run("안전대 실제 수량",fault="citation")
+        self.assertEqual(r["sources"],[])
+        self.assertEqual(r["reason"],"EVIDENCE_MISMATCH")
+        self.assertTrue(r["evidence_trace"][0]["sources"])
