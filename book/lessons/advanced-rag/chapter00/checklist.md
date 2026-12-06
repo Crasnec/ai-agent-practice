@@ -14,6 +14,8 @@
 | READ | | NOT_RUN |
 | UPDATE | | NOT_RUN |
 | DELETE | | NOT_RUN |
+| pgvector version | | NOT_RUN |
+| Vercel Git 연결 / Preview Ready / SHA | | NOT_RUN |
 | Vercel MOCK health | | NOT_RUN |
 | Vercel→Supabase 통합 CRUD (별도 API 필요) | | HOLD |
 
