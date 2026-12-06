@@ -36,12 +36,14 @@ async def harness(q,budget=3,deadline=5.0,timeout=.05,fault="none"):
     start=monotonic()
     end=start+deadline
     trace=[]
+    evidence_trace=[]
     hits={}
     calls=0
     def result(reason,status="ABSTAINED",answer="실행 제한 또는 근거 부족으로 보류",sources=None):
         return {"mode":"FIXTURE","question":q,"status":status,"reason":reason,
                 "answer":answer,"sources":sources or [],"abstained":status!="COMPLETED",
                 "hits":list(hits.values()),"calls":calls,"trace":trace,
+                "evidence_trace":evidence_trace,
                 "elapsed_ms":(monotonic()-start)*1000,"model_api_calls":0}
     blocked=input_guard(q)
     if blocked: return result(blocked)
@@ -68,6 +70,10 @@ async def harness(q,budget=3,deadline=5.0,timeout=.05,fault="none"):
                 msg=L22.dispatch(name,{"query":rq,"k":1 if name=="keyword_search" else 3},f"h-{calls}")
                 data=json.loads(msg.content)
                 error=data.get("error")
+            provenance=[{key:h[key] for key in ("document_id","source","page","version","chunk_id")}
+                        for h in data.get("hits",[])]
+            evidence_trace.append({"call_id":f"h-{calls}","tool":name,"attempt":attempt,
+                                   "error":error,"sources":provenance})
             trace.append({"event":"ATTEMPT","tool":name,"attempt":attempt,"error":error})
             if monotonic()>=end: return result("DEADLINE_EXCEEDED")
             if error:
