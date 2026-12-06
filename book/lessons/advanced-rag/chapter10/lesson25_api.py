@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import FastAPI, Header, HTTPException, Depends
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from lesson25_lab import execute
+from lesson25_lab import execute, L24
 
 app=FastAPI(title="Lesson 25 local fixture",version="0.2")
 log=logging.getLogger("lesson25.trace")
@@ -53,6 +53,17 @@ def login(body:Login):
 @app.get("/api/session/{session_id}")
 def session(session_id:str,user:str=Depends(principal)):
     return {"session_id":session_id,"turns":owned(session_id,user)["turns"]}
+def verified_fixture_sources(sources):
+    """Fail closed if a returned citation cannot be matched to the fixture corpus."""
+    corpus=L24.L19.corpus()
+    fields=("document_id","chunk_id","page","version","source")
+    for item in sources:
+        if not isinstance(item,dict) or any(item.get(k) is None for k in fields):
+            return False
+        if not any(all(item[k]==doc.get(k) for k in fields) for doc in corpus):
+            return False
+    return True
+
 @app.post("/api/query")
 def query(body:Query,user:str=Depends(principal)):
     state=owned(body.session_id,user)
@@ -62,7 +73,7 @@ def query(body:Query,user:str=Depends(principal)):
     except Exception:
         log.warning("trace=%s status=ERROR",trace_id)
         raise HTTPException(503,"fixture execution failed")
-    state["turns"]+=1
+    if not verified_fixture_sources(r.get("sources", [])):\n        log.warning("trace=%s status=INVALID_CITATION",trace_id)\n        raise HTTPException(503,"fixture citation verification failed")\n    state["turns"]+=1
     log.warning("trace=%s mode=FIXTURE strategy=%s status=%s calls=%d elapsed_ms=%.3f",
                 trace_id,body.strategy,r["status"],r["calls"],r["elapsed_ms"])
     return {**r,"trace_id":trace_id}

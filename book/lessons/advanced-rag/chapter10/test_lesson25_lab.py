@@ -1,6 +1,6 @@
 import unittest
 from fastapi.testclient import TestClient
-from lesson25_api import app,TOKENS,SESSIONS
+from lesson25_api import app,TOKENS,SESSIONS,verified_fixture_sources
 from lesson25_lab import execute,evaluate,ManifestStore,document_demo,ReleaseGate,release_demo
 
 class ApiTests(unittest.TestCase):
@@ -66,3 +66,14 @@ class LabTests(unittest.TestCase):
         self.assertEqual(g.active,"fixture-v1")
     def test_release_rollback(self):
         self.assertEqual(release_demo()["rollback"],"fixture-v1")
+
+class ProvenanceBoundaryTests(unittest.TestCase):
+    def test_valid_fixture_source(self):
+        from lesson25_lab import execute
+        self.assertTrue(verified_fixture_sources(execute("안전대 실제 수량")["sources"]))
+    def test_reject_missing_and_tampered_page(self):
+        from lesson25_lab import execute
+        src=execute("안전대 실제 수량")["sources"]
+        self.assertTrue(src)
+        self.assertFalse(verified_fixture_sources([{**src[0],"page":999}]))
+        self.assertFalse(verified_fixture_sources([{k:v for k,v in src[0].items() if k!="page"}]))
