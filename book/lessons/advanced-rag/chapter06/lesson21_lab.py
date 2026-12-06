@@ -28,10 +28,16 @@ class State(TypedDict,total=False):
     trace:list[dict]
     history:list[str]
     context_preview:list[str]
+    source_history:list[dict]
 
 def route(s):
     history=[*s.get("history",[]),s["question"]]
+    # Retain prior turn provenance separately from the current turn sources.
+    prior_sources=[*s.get("source_history",[])]
+    if s.get("status") in ("COMPLETED","ABSTAINED","ERROR"):
+        prior_sources.append({"question":s.get("history",[""])[-1],"sources":[dict(x) for x in s.get("sources",[])]})
     return {"history":history,"context_preview":history[-2:],
+            "source_history":prior_sources,
             "hits":[],"sources":[],"answer":"","abstained":False,
             "error_code":"","search_question":"","status":"ROUTED",
             "trace":L20.event("route","OK")}
@@ -109,6 +115,8 @@ class SessionLab:
         s=self.graph.get_state(cfg)
         return {"status":s.values.get("status"),"history":s.values.get("history",[]),
                 "context_preview":s.values.get("context_preview",[]),
+                "source_history":s.values.get("source_history",[]),
+                "sources":s.values.get("sources",[]),
                 "history_count":sum(1 for _ in self.graph.get_state_history(cfg)),
                 "next":list(s.next)}
 def checkpoint_demo():

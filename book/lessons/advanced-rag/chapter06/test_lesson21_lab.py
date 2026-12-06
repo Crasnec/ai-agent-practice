@@ -68,3 +68,31 @@ class Lesson21Tests(unittest.TestCase):
     def test_stream(self):
         r=list(GRAPH.stream(L20.initial("날씨"),stream_mode="updates"))
         self.assertEqual([next(iter(e)) for e in r],["route","abstain"])
+
+    def test_provenance_survives_next_turn(self):
+        lab=SessionLab()
+        lab.open("A","source-thread")
+        first=lab.ask("A","source-thread","안전대 실제 수량")
+        expected=[dict(x) for x in first["sources"]]
+        self.assertTrue(expected)
+        second=lab.ask("A","source-thread","날씨")
+        self.assertEqual(second["sources"],[])
+        snapshot=lab.snapshot("A","source-thread")
+        self.assertEqual(snapshot["source_history"][0]["question"],"안전대 실제 수량")
+        self.assertEqual(snapshot["source_history"][0]["sources"],expected)
+        self.assertEqual(snapshot["sources"],[])
+        self.assertTrue(all(all(k in item for k in ("document_id","source","page","version","chunk_id")) for item in expected))
+
+    def test_provenance_isolation_and_memory_only_restart(self):
+        lab=SessionLab()
+        lab.open("A","a")
+        lab.open("B","b")
+        lab.ask("A","a","안전대 실제 수량")
+        lab.ask("A","a","날씨")
+        lab.ask("B","b","안전대 필요 수량")
+        self.assertEqual(lab.snapshot("B","b")["source_history"],[])
+        with self.assertRaises(PermissionError):
+            lab.snapshot("B","a")
+        fresh=SessionLab()
+        fresh.open("A","a")
+        self.assertEqual(fresh.snapshot("A","a")["source_history"],[])
