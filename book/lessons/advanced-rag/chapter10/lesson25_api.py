@@ -73,7 +73,10 @@ def query(body:Query,user:str=Depends(principal)):
     except Exception:
         log.warning("trace=%s status=ERROR",trace_id)
         raise HTTPException(503,"fixture execution failed")
-    if not verified_fixture_sources(r.get("sources", [])):\n        log.warning("trace=%s status=INVALID_CITATION",trace_id)\n        raise HTTPException(503,"fixture citation verification failed")\n    state["turns"]+=1
+    if not verified_fixture_sources(r.get("sources", [])):
+        log.warning("trace=%s status=INVALID_CITATION",trace_id)
+        raise HTTPException(503,"fixture citation verification failed")
+    state["turns"]+=1
     log.warning("trace=%s mode=FIXTURE strategy=%s status=%s calls=%d elapsed_ms=%.3f",
                 trace_id,body.strategy,r["status"],r["calls"],r["elapsed_ms"])
     return {**r,"trace_id":trace_id}
