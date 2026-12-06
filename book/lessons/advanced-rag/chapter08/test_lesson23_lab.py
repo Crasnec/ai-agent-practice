@@ -60,3 +60,25 @@ class Lesson23Tests(unittest.TestCase):
         self.assertEqual(len(r["rows"]),5)
         self.assertTrue(all(x["answer_correct"] and x["evidence_ids_correct"] and x["abstention_correct"] for x in r["rows"]))
         self.assertEqual(r["model_api_calls"],0)
+
+    def test_attempt_provenance(self):
+        r=run("안전대 실제 수량과 관리 절차")
+        self.assertEqual(len(r["evidence_trace"]),r["calls"])
+        self.assertEqual([x["call_id"] for x in r["evidence_trace"]],
+                         [f"h-{i}" for i in range(1,r["calls"]+1)])
+        self.assertTrue(any(x["sources"] for x in r["evidence_trace"]))
+        for attempt in r["evidence_trace"]:
+            for source in attempt["sources"]:
+                self.assertTrue(all(key in source for key in ("document_id","source","page","version","chunk_id")))
+
+    def test_retry_error_does_not_fabricate_sources(self):
+        r=run(fault="transient")
+        self.assertEqual(r["evidence_trace"][0]["error"],"TRANSIENT")
+        self.assertEqual(r["evidence_trace"][0]["sources"],[])
+        self.assertTrue(r["evidence_trace"][1]["sources"])
+
+    def test_rejected_citation_keeps_audit_not_final_citation(self):
+        r=run(fault="citation")
+        self.assertEqual(r["reason"],"EVIDENCE_MISMATCH")
+        self.assertEqual(r["sources"],[])
+        self.assertTrue(r["evidence_trace"][0]["sources"])
