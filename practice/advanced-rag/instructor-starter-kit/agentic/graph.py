@@ -223,10 +223,10 @@ def _cap(name: str):
 
 
 def live_deps(transport=None) -> Deps:
-    """LIVE: Supabase store + search (no DB connection string), OpenAI embeddings and chat model, cumulative caps."""
+    """LIVE: PostgreSQL (pgvector + pg_trgm) store + search, OpenAI embeddings and chat model, cumulative caps."""
     from langchain_openai import ChatOpenAI, OpenAIEmbeddings
-    from agentic.retrieval import SupabaseSearchBackend
-    from agentic.store import SupabaseAgentStore
+    from agentic.retrieval import PostgresSearchBackend
+    from agentic.store import PostgresAgentStore
     counters: dict = {}
     caps = {"embedding": _cap("AGENT_CAP_EMBEDDING"), "llm": _cap("AGENT_CAP_LLM")}
     trace_cap = _cap("AGENT_CAP_TRACES") if os.getenv("AGENT_TRACING") == "1" else 0
@@ -234,14 +234,13 @@ def live_deps(transport=None) -> Deps:
     if strategy not in ("hybrid", "baseline"):
         raise ValueError("AGENT_RETRIEVAL must be hybrid or baseline")
     limits = Limits.from_env()
-    url, key = os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+    dsn = os.environ["DATABASE_URL"]
     emb = OpenAIEmbeddings(model="text-embedding-3-small", request_timeout=15, max_retries=0, check_embedding_ctx_length=False,
                            http_client=_counted_http(counters, "embedding", 15, transport))
     model = ChatOpenAI(model=os.environ["CHAT_MODEL"], timeout=30, max_retries=0, max_tokens=limits.max_output_tokens,
                        http_client=_counted_http(counters, "llm", 30, transport))
-    return Deps(store=SupabaseAgentStore(url, key, counter=counters, transport=transport),
-                backend=SupabaseSearchBackend(url, key, counter=counters, keyword=os.getenv("AGENT_KEYWORD") or "pg_trgm",
-                                              transport=transport),
+    return Deps(store=PostgresAgentStore(dsn, counter=counters),
+                backend=PostgresSearchBackend(dsn, counter=counters, keyword=os.getenv("AGENT_KEYWORD") or "pg_trgm"),
                 base_embeddings=emb, model=model, live=True, scope=os.getenv("AGENT_USAGE_SCOPE") or "gate-d", caps=caps,
                 materials=material_scope(), strategy=strategy, multi=os.getenv("AGENT_MULTI", "1") != "0",
                 counters=counters, trace_cap=trace_cap)

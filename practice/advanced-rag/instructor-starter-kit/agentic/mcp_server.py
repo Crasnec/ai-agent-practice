@@ -1,6 +1,6 @@
 """MCP server for the agent's read-only document tools (pattern of Chapter 09, FastMCP from mcp 1.x).
 
-Local:   python -m agentic.mcp_server            (stdio; MOCK development corpus, or --live for Supabase search)
+Local:   python -m agentic.mcp_server            (stdio; MOCK development corpus, or --live for PostgreSQL search)
 Remote:  the API mounts `MCPHttpApp` at /api/mcp: MCP Streamable HTTP in stateless JSON mode (one short-lived session
          manager per HTTP request, so it fits a serverless function). Off unless MCP_ENABLED=1; every request needs
          `Authorization: Bearer <POC_TOKEN>`; at most MCP_MAX_REQUESTS requests per process (fails closed).
@@ -99,8 +99,8 @@ class MCPHttpApp:
 def _tools_from_env(live: bool) -> Tools:
     from agentic.tracing import material_scope
     if live:
-        from agentic.retrieval import SupabaseSearchBackend
-        backend = SupabaseSearchBackend(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"], counter={},
+        from agentic.retrieval import PostgresSearchBackend
+        backend = PostgresSearchBackend(os.environ["DATABASE_URL"], counter={},
                                         keyword=os.getenv("AGENT_KEYWORD") or "pg_trgm")
         return Tools(backend, material_scope())
     from agentic.graph import mock_deps

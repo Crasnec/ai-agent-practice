@@ -468,64 +468,82 @@ def test_gdx02_material_metadata_on_online_registration(monkeypatch):
     documents.reset_state()
 
 
-def test_gdx03_upload_ticket_carries_material(monkeypatch):
-    from tests.test_gate_c_saas import FakeRepo, FakeStorage, MockEmbedder, EMBEDDING_DIM, KO_PAGES, fx
+def test_gdx03_live_registration_carries_material(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     from api import documents
     from api.index import app
-    from scripts import saas_adapters
-    repo, storage = FakeRepo(), FakeStorage()
-    monkeypatch.setenv("ONLINE_INGEST_MODE", "supabase")
+    from scripts import pg_adapters
+    from scripts.adapters import MockEmbedder, MockRepository
+    from scripts.pdf_engine import EMBEDDING_DIM
+    from tests import pdf_fixtures as fx
+    from tests.test_pdf_quality import KO_PAGES
+
+    repo = MockRepository()
+    storage = pg_adapters.LocalFileStorage(tmp_path / "storage")
+    monkeypatch.setenv("ONLINE_INGEST_MODE", "live")
     monkeypatch.setenv("ONLINE_RUN_ID", "test-run")
-    documents.reset_saas()
+    documents.reset_live()
     monkeypatch.setattr(documents, "_repo", lambda **kw: repo)
     monkeypatch.setattr(documents, "_storage", lambda: storage)
-    monkeypatch.setattr(saas_adapters, "OpenAIEmbedder", lambda *a, **k: MockEmbedder(EMBEDDING_DIM))
+    monkeypatch.setattr(pg_adapters, "OpenAIEmbedder", lambda *a, **k: MockEmbedder(EMBEDDING_DIM))
     c = TestClient(app)
-    c.headers["Authorization"] = "Bearer " + os.environ["POC_TOKEN"]
+    h = {"Authorization": "Bearer " + os.environ["POC_TOKEN"], "Content-Type": "application/pdf", "X-Filename": "s.pdf"}
     data = fx.korean_tounicode_pdf(KO_PAGES)
-    t = c.post("/api/documents/uploads", json={"filename": "s.pdf", "size": len(data), "material": "synthetic",
-                                               "notice": "합성 교육 자료"})
-    assert t.status_code == 201 and t.json()["material"] == "synthetic"
-    row = repo.uploads[t.json()["upload_id"]]
-    assert row["material"] == "synthetic" and row["notice"] == "합성 교육 자료"
-    storage.objects[f"test-run/{t.json()['upload_id']}.pdf"] = data
-    done = c.post(f"/api/documents/uploads/{t.json()['upload_id']}/complete", headers={"X-Upload-Secret": t.json()["upload_secret"]})
-    assert done.status_code == 201 and done.json()["material"] == "synthetic"
-    plain = c.post("/api/documents/uploads", json={"filename": "p.pdf", "size": len(data)})
-    assert "material" not in repo.uploads[plain.json()["upload_id"]]          # unclassified: column untouched
-    documents.reset_saas()
+    r = c.post("/api/documents", content=data,
+               headers={**h, "X-Material": "synthetic", "X-Notice": "%ED%95%A9%EC%84%B1%20%EA%B5%90%EC%9C%A1%20%EC%9E%90%EB%A3%8C"})
+    assert r.status_code == 201 and r.json()["mode"] == "LIVE" and r.json()["material"] == "synthetic"
+    assert repo.documents[r.json()["document_id"]]["notice"] == "합성 교육 자료"
+    documents.reset_live()
 
 
-# ---------------- GD-Y Supabase adapters (contract, mock transport) ----------------
-def test_gdy01_supabase_store_and_search_use_only_rest_rpcs_with_the_service_key():
-    from agentic.retrieval import SupabaseSearchBackend
-    from agentic.store import SupabaseAgentStore
+# ---------------- GD-Y PostgreSQL adapters (SQL RPC contract, fake connection) ----------------
+def test_gdy01_postgres_store_and_search_use_sql_rpcs():
+    from agentic.retrieval import PostgresSearchBackend
+    from agentic.store import PostgresAgentStore
+
     seen = []
 
-    def handler(req: httpx.Request):
-        seen.append(req)
-        name = req.url.path.rsplit("/", 1)[-1]
-        if name == "poc_agent_claim":
-            return httpx.Response(200, json={"result": "NEW"})
-        if name == "poc_agent_begin_call":
-            return httpx.Response(200, json={"status": "GO", "used": 1})
-        if name == "poc_match_hybrid":
-            return httpx.Response(200, json=[{"id": "a" * 64 + ":1:0", "document_id": "d", "source": "d.pdf", "page": 1,
-                                              "content": "본문", "channel": "keyword", "rank": 1, "similarity": None,
-                                              "keyword_score": 1.0, "material": "synthetic", "notice": None}])
-        return httpx.Response(200, json=[])
+    class FakeCur:
+        def __init__(self, row=None, rows=None):
+            self._row, self._rows = row, rows
+
+        def fetchone(self):
+            return self._row
+
+        def fetchall(self):
+            return list(self._rows or [])
+
+    class FakeConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def commit(self):
+            pass
+
+        def execute(self, sql, params=None):
+            seen.append((sql, params))
+            if "poc_agent_claim" in sql:
+                return FakeCur(row={"res": {"result": "NEW"}})
+            if "poc_agent_begin_call" in sql:
+                return FakeCur(row={"res": {"status": "GO", "used": 1}})
+            if "poc_match_hybrid" in sql:
+                return FakeCur(rows=[{"id": "a" * 64 + ":1:0", "document_id": "d", "source": "d.pdf", "page": 1,
+                                      "content": "본문", "channel": "keyword", "rank": 1, "similarity": None,
+                                      "keyword_score": 1.0, "material": "synthetic", "notice": None}])
+            return FakeCur(rows=[])
+
     cnt = {}
-    tr = httpx.MockTransport(handler)
-    st = SupabaseAgentStore("https://db.test", "service-key-placeholder", counter=cnt, transport=tr)
+    st = PostgresAgentStore("postgresql://test:test@db.test/test", counter=cnt, connect=FakeConn)
     assert st.claim("t", "o", "l", 30, create=True)["result"] == "NEW"
     assert st.begin_call("t", "k", "llm", "s", 5)["status"] == "GO"
-    be = SupabaseSearchBackend("https://db.test", "service-key-placeholder", counter=cnt, transport=tr)
+    be = PostgresSearchBackend("postgresql://test:test@db.test/test", counter=cnt, connect=FakeConn)
     rows = be.search(None, ["사다리"], 8, ["synthetic"], True)
     assert rows and rows[0]["material"] == "synthetic"
-    paths = [r.url.path for r in seen]
-    assert all(p.startswith("/rest/v1/") for p in paths) and "/rest/v1/rpc/poc_match_hybrid" in paths
-    assert all(r.headers["apikey"] == "service-key-placeholder" for r in seen)
-    body = json.loads(next(r for r in seen if r.url.path.endswith("poc_match_hybrid")).content)
-    assert body["query_terms"] == ["사다리"] and body["p_materials"] == ["synthetic"] and body["query_embedding"] is None
+    assert any("poc_agent_claim" in s for s, _ in seen)
+    assert any("poc_match_hybrid" in s for s, _ in seen)
+    hybrid_params = next(p for s, p in seen if "poc_match_hybrid" in s)
+    assert hybrid_params[0] is None and json.loads(hybrid_params[1]) == ["사다리"] and hybrid_params[3] == ["synthetic"]
     assert sum(cnt.values()) == len(seen)

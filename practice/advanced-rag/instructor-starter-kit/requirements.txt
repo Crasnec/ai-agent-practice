@@ -1,6 +1,5 @@
-# Instructor Starter Kit runtime (Vercel Python Function installs this file).
-# GENERATED from the verified environment of the 2026-12-05 PoC (no new version selection).
-# Python 3.12. Exact pins; platform-only packages keep their environment marker.
+# Instructor Starter Kit runtime (self-hosted FastAPI + PostgreSQL/pgvector).
+# Python 3.12+. Exact pins; platform-only packages keep their environment marker.
 
 # --- direct dependencies ---
 fastapi==0.165.1
@@ -9,13 +8,13 @@ langgraph==1.2.25
 # mcp (MIT): moved here from book/lessons/advanced-rag/requirements-labs.txt in Gate D (same pins) for the
 # agent's MCP endpoint; <2 because mcp.server.fastmcp is the 1.x API used in Chapter 09.
 mcp==1.30.0
+psycopg==3.3.9
+psycopg-binary==3.3.9
 pydantic==2.14.4
 pypdf==6.21.4
-# pypdfium2 (Apache-2.0 / BSD-3-Clause, no Python deps): moved here from requirements-ingest.txt in Gate C / C-3 so
-# online registration uses the same AUTO parser chain as local processing (IMP-44).
+# pypdfium2 (Apache-2.0 / BSD-3-Clause, no Python deps): online registration uses the same AUTO parser chain as local processing.
 pypdfium2==5.15.2
 python-dotenv==1.2.4
-supabase==2.34.1
 uvicorn==0.55.0
 
 # --- transitive dependencies (pinned for reproducibility) ---
@@ -57,7 +56,6 @@ opentelemetry-api==1.45.3
 orjson==3.13.0
 ormsgpack==1.13.1
 packaging==26.4
-postgrest==2.34.1
 propcache==0.5.4
 pycparser==3.12
 pydantic_core==2.50.5
@@ -66,7 +64,6 @@ PyJWT==2.15.1
 python-multipart==0.0.34
 pywin32==312; sys_platform == "win32"
 PyYAML==6.0.4
-realtime==2.34.1
 referencing==0.37.0
 regex==2026.12.2
 requests==2.34.2
@@ -75,9 +72,6 @@ rpds-py==2026.9.1
 sniffio==1.3.1
 sse-starlette==3.7.1
 starlette==1.10.0
-storage3==2.34.1
-supabase-auth==2.34.1
-supabase-functions==2.34.1
 tenacity==9.2.1
 tiktoken==0.14.0
 truststore==0.10.5

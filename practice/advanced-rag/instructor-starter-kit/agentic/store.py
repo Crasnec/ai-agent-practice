@@ -3,8 +3,7 @@ and writes, memory (conversation turns / working memory) and run events.
 
 Two implementations with the same semantics:
   SqliteAgentStore    local file (survives process restarts; used offline, in tests and in MOCK mode)
-  SupabaseAgentStore  PostgREST tables + RPCs from supabase/migrations/004 (service_role only, RLS on, no policies).
-                      Needs only SUPABASE_URL + service key: no database connection string on Vercel.
+  PostgresAgentStore  PostgreSQL tables + RPCs from db/migrations/004 (service_role only, RLS on, no policies).
 
 Thread claim results (atomic):
   NEW        thread created, caller holds the lease
@@ -260,133 +259,231 @@ class SqliteAgentStore:
         return [{"run_id": a, "seq": b, "node": c, "payload": json.loads(d)} for a, b, c, d in rows]
 
 
-class SupabaseAgentStore:
-    """Same interface over PostgREST (service_role). Every request is sent once (no retries) and counted."""
+class PostgresAgentStore:
+    """Same interface over PostgreSQL (psycopg). Every query is counted in `counter["db"]`."""
 
-    def __init__(self, url: str, key: str, *, counter: dict | None = None, timeout_s: float = 10.0, transport=None):
-        import httpx
+    def __init__(self, dsn: str, *, counter: dict | None = None, timeout_s: float = 10.0, connect=None):
+        self.dsn = dsn
         self.counter = counter if counter is not None else {}
-        self.base = url.rstrip("/") + "/rest/v1"
-        hooks = {"request": [lambda req: self.counter.__setitem__("db", self.counter.get("db", 0) + 1)]}
-        self._c = httpx.Client(timeout=httpx.Timeout(timeout_s), transport=transport or httpx.HTTPTransport(retries=0),
-                               headers={"apikey": key, "Authorization": "Bearer " + key}, event_hooks=hooks)
+        self.timeout_s = timeout_s
+        self._connect_fn = connect
 
-    def _ok(self, r):
-        if r.status_code >= 400:
-            # status only: PostgREST bodies can echo inputs
-            raise RuntimeError(f"agent store HTTP {r.status_code}")
-        return r.json() if r.content else None
+    def _connect(self):
+        self.counter["db"] = self.counter.get("db", 0) + 1
+        if self._connect_fn is not None:
+            return self._connect_fn()
+        import psycopg
+        from psycopg.rows import dict_row
+        return psycopg.connect(self.dsn, row_factory=dict_row, connect_timeout=max(int(self.timeout_s), 1))
 
-    def _rpc(self, name: str, args: dict):
-        return self._ok(self._c.post(f"{self.base}/rpc/{name}", json=args))
-
-    def _get(self, table: str, params: dict):
-        return self._ok(self._c.get(f"{self.base}/{table}", params=params))
-
-    def _post(self, table: str, rows, *, upsert: str | None = None, ignore: bool = False):
-        prefer = "return=minimal"
-        if upsert:
-            prefer += ",resolution=" + ("ignore-duplicates" if ignore else "merge-duplicates")
-        params = {"on_conflict": upsert} if upsert else None
-        return self._ok(self._c.post(f"{self.base}/{table}", json=rows, params=params, headers={"Prefer": prefer}))
+    @staticmethod
+    def _iso(val):
+        from datetime import datetime, timezone
+        if isinstance(val, datetime):
+            return (val if val.tzinfo else val.replace(tzinfo=timezone.utc)).isoformat()
+        return val
 
     # threads
     def claim(self, thread_id, owner, lease_owner, lease_s, *, create, question_sha=None, run_id=None):
-        return self._rpc("poc_agent_claim", {"p_thread_id": thread_id, "p_owner": owner, "p_lease_owner": lease_owner,
-                                             "p_lease_s": int(lease_s), "p_create": create, "p_question_sha": question_sha,
-                                             "p_run_id": run_id})
+        with self._connect() as conn:
+            row = conn.execute(
+                "select public.poc_agent_claim(%s, %s, %s, %s, %s, %s, %s) as res",
+                (thread_id, owner, lease_owner, int(lease_s), bool(create), question_sha, run_id),
+            ).fetchone()
+            conn.commit()
+        return row["res"]
 
     def renew(self, thread_id, lease_owner, lease_s):
-        return bool(self._rpc("poc_agent_renew", {"p_thread_id": thread_id, "p_lease_owner": lease_owner, "p_lease_s": int(lease_s)}))
+        with self._connect() as conn:
+            row = conn.execute(
+                "select public.poc_agent_renew(%s, %s, %s) as res",
+                (thread_id, lease_owner, int(lease_s)),
+            ).fetchone()
+            conn.commit()
+        return bool(row and row["res"])
 
     def release(self, thread_id, lease_owner, status, result=None, error=None):
-        return bool(self._rpc("poc_agent_release", {"p_thread_id": thread_id, "p_lease_owner": lease_owner, "p_status": status,
-                                                    "p_result": result, "p_error": error}))
+        with self._connect() as conn:
+            row = conn.execute(
+                "select public.poc_agent_release(%s, %s, %s, %s::jsonb, %s::jsonb) as res",
+                (thread_id, lease_owner, status,
+                 json.dumps(result, ensure_ascii=False) if result is not None else None,
+                 json.dumps(error, ensure_ascii=False) if error is not None else None),
+            ).fetchone()
+            conn.commit()
+        return bool(row and row["res"])
 
     def get_thread(self, thread_id):
-        rows = self._get("poc_agent_threads", {"thread_id": f"eq.{thread_id}", "select": "thread_id,owner,status,run_id,lease_owner,"
-                                               "lease_until,cancel_requested,attempts,result,error,created_at,updated_at"})
-        return rows[0] if rows else None
+        with self._connect() as conn:
+            row = conn.execute(
+                "select thread_id, owner, status, run_id, lease_owner, lease_until, cancel_requested, attempts, "
+                "result, error, created_at, updated_at from public.poc_agent_threads where thread_id = %s",
+                (thread_id,),
+            ).fetchone()
+        return {k: self._iso(v) for k, v in row.items()} if row else None
 
     def request_cancel(self, thread_id, owner):
-        return self._rpc("poc_agent_cancel", {"p_thread_id": thread_id, "p_owner": owner})
+        with self._connect() as conn:
+            row = conn.execute("select public.poc_agent_cancel(%s, %s) as res", (thread_id, owner)).fetchone()
+            conn.commit()
+        return row["res"]
 
     def cancel_requested(self, thread_id):
-        rows = self._get("poc_agent_threads", {"thread_id": f"eq.{thread_id}", "select": "cancel_requested"})
-        return bool(rows and rows[0]["cancel_requested"])
+        with self._connect() as conn:
+            row = conn.execute(
+                "select cancel_requested from public.poc_agent_threads where thread_id = %s", (thread_id,)
+            ).fetchone()
+        return bool(row and row["cancel_requested"])
 
     def mark_uncertain(self, thread_id, lease_owner, error):
         return self.release(thread_id, lease_owner, "UNCERTAIN", None, error)
 
     # ledger
     def begin_call(self, run_id, call_key, kind, scope, cap):
-        return self._rpc("poc_agent_begin_call", {"p_run_id": run_id, "p_call_key": call_key, "p_kind": kind, "p_scope": scope,
-                                                  "p_cap": cap})
+        with self._connect() as conn:
+            row = conn.execute(
+                "select public.poc_agent_begin_call(%s, %s, %s, %s, %s) as res",
+                (run_id, call_key, kind, scope, cap),
+            ).fetchone()
+            conn.commit()
+        return row["res"]
 
     def end_call(self, run_id, call_key, status, result=None):
         assert status in ("DONE", "FAILED", "UNCERTAIN")
-        self._rpc("poc_agent_end_call", {"p_run_id": run_id, "p_call_key": call_key, "p_status": status, "p_result": result})
+        with self._connect() as conn:
+            conn.execute(
+                "select public.poc_agent_end_call(%s, %s, %s, %s::jsonb)",
+                (run_id, call_key, status, json.dumps(result, ensure_ascii=False) if result is not None else None),
+            )
+            conn.commit()
 
     def usage(self, scope):
-        return {r["kind"]: r["used"] for r in self._get("poc_agent_usage", {"scope": f"eq.{scope}", "select": "kind,used"})}
+        with self._connect() as conn:
+            rows = conn.execute("select kind, used from public.poc_agent_usage where scope = %s", (scope,)).fetchall()
+        return {r["kind"]: r["used"] for r in rows}
 
     def calls(self, run_id):
-        return self._get("poc_agent_calls", {"run_id": f"eq.{run_id}", "select": "call_key,kind,status", "order": "created_at"})
+        with self._connect() as conn:
+            rows = conn.execute(
+                "select call_key, kind, status from public.poc_agent_calls where run_id = %s order by created_at",
+                (run_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     # checkpoints
     def put_checkpoint(self, row):
-        self._post("poc_agent_checkpoints", [row], upsert="thread_id,checkpoint_ns,checkpoint_id")
+        with self._connect() as conn:
+            conn.execute(
+                "insert into public.poc_agent_checkpoints "
+                "(thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata) "
+                "values (%s, %s, %s, %s, %s, %s, %s::jsonb) "
+                "on conflict (thread_id, checkpoint_ns, checkpoint_id) do update set "
+                "parent_checkpoint_id = excluded.parent_checkpoint_id, type = excluded.type, "
+                "checkpoint = excluded.checkpoint, metadata = excluded.metadata",
+                (row["thread_id"], row["checkpoint_ns"], row["checkpoint_id"], row.get("parent_checkpoint_id"),
+                 row["type"], row["checkpoint"], json.dumps(row["metadata"], ensure_ascii=False)),
+            )
+            conn.commit()
 
     def get_checkpoint(self, thread_id, ns, checkpoint_id):
         rows = self.list_checkpoints(thread_id, ns, checkpoint_id=checkpoint_id, limit=1)
         return rows[0] if rows else None
 
     def list_checkpoints(self, thread_id, ns, *, checkpoint_id=None, before=None, limit=None):
-        p = {"thread_id": f"eq.{thread_id}", "order": "checkpoint_id.desc",
-             "select": "thread_id,checkpoint_ns,checkpoint_id,parent_checkpoint_id,type,checkpoint,metadata"}
+        q = ("select thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata "
+             "from public.poc_agent_checkpoints where thread_id = %s")
+        args = [thread_id]
         if ns is not None:
-            p["checkpoint_ns"] = f"eq.{ns}"
+            q += " and checkpoint_ns = %s"
+            args.append(ns)
         if checkpoint_id:
-            p["checkpoint_id"] = f"eq.{checkpoint_id}"
+            q += " and checkpoint_id = %s"
+            args.append(checkpoint_id)
         if before:
-            p["and"] = f"(checkpoint_id.lt.{before})"
+            q += " and checkpoint_id < %s"
+            args.append(before)
+        q += " order by checkpoint_id desc"
         if limit:
-            p["limit"] = str(int(limit))
-        return self._get("poc_agent_checkpoints", p)
+            q += f" limit {int(limit)}"
+        with self._connect() as conn:
+            rows = conn.execute(q, args).fetchall()
+        return [dict(r) for r in rows]
 
     def put_writes(self, rows, *, overwrite):
-        if rows:
-            self._post("poc_agent_writes", rows, upsert="thread_id,checkpoint_ns,checkpoint_id,task_id,idx", ignore=not overwrite)
+        if not rows:
+            return
+        conflict = ("do update set channel = excluded.channel, type = excluded.type, "
+                    "value = excluded.value, task_path = excluded.task_path"
+                    if overwrite else "do nothing")
+        with self._connect() as conn:
+            for r in rows:
+                conn.execute(
+                    "insert into public.poc_agent_writes "
+                    "(thread_id, checkpoint_ns, checkpoint_id, task_id, idx, channel, type, value, task_path) "
+                    f"values (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                    f"on conflict (thread_id, checkpoint_ns, checkpoint_id, task_id, idx) {conflict}",
+                    (r["thread_id"], r["checkpoint_ns"], r["checkpoint_id"], r["task_id"], int(r["idx"]),
+                     r["channel"], r["type"], r["value"], r.get("task_path", "")),
+                )
+            conn.commit()
 
     def get_writes(self, thread_id, ns, checkpoint_id):
-        return self._get("poc_agent_writes", {"thread_id": f"eq.{thread_id}", "checkpoint_ns": f"eq.{ns}",
-                                              "checkpoint_id": f"eq.{checkpoint_id}", "order": "task_id,idx",
-                                              "select": "task_id,idx,channel,type,value,task_path"})
+        with self._connect() as conn:
+            rows = conn.execute(
+                "select task_id, idx, channel, type, value, task_path from public.poc_agent_writes "
+                "where thread_id = %s and checkpoint_ns = %s and checkpoint_id = %s order by task_id, idx",
+                (thread_id, ns, checkpoint_id),
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     # memory + events
     def put_memory(self, owner, thread_id, kind, content):
         ref = content_ref(owner, content)
-        self._post("poc_agent_memory", [{"owner": owner, "ref": ref, "thread_id": thread_id, "kind": kind, "content": content}],
-                   upsert="owner,ref", ignore=True)
+        with self._connect() as conn:
+            conn.execute(
+                "insert into public.poc_agent_memory (owner, ref, thread_id, kind, content) "
+                "values (%s, %s, %s, %s, %s) on conflict (owner, ref) do nothing",
+                (owner, ref, thread_id, kind, content),
+            )
+            conn.commit()
         return ref
 
     def get_memory(self, owner, ref):
-        rows = self._get("poc_agent_memory", {"owner": f"eq.{owner}", "ref": f"eq.{ref}", "select": "content"})
-        if not rows:
+        with self._connect() as conn:
+            row = conn.execute(
+                "select content from public.poc_agent_memory where owner = %s and ref = %s",
+                (owner, ref),
+            ).fetchone()
+        if not row:
             return None
-        if content_ref(owner, rows[0]["content"]) != ref:
+        if content_ref(owner, row["content"]) != ref:
             raise ValueError("memory integrity check failed")
-        return rows[0]["content"]
+        return row["content"]
 
     def list_memory(self, owner, thread_id, kind, limit=10):
-        rows = self._get("poc_agent_memory", {"owner": f"eq.{owner}", "thread_id": f"eq.{thread_id}", "kind": f"eq.{kind}",
-                                              "select": "content", "order": "created_at.desc", "limit": str(limit)})
+        with self._connect() as conn:
+            rows = conn.execute(
+                "select content from public.poc_agent_memory "
+                "where owner = %s and thread_id = %s and kind = %s order by created_at desc limit %s",
+                (owner, thread_id, kind, int(limit)),
+            ).fetchall()
         return [r["content"] for r in reversed(rows)]
 
     def put_event(self, thread_id, run_id, seq, node, payload):
-        self._post("poc_agent_events", [{"thread_id": thread_id, "run_id": run_id, "seq": seq, "node": node, "payload": payload}],
-                   upsert="thread_id,run_id,seq")
+        with self._connect() as conn:
+            conn.execute(
+                "insert into public.poc_agent_events (thread_id, run_id, seq, node, payload) "
+                "values (%s, %s, %s, %s, %s::jsonb) "
+                "on conflict (thread_id, run_id, seq) do update set node = excluded.node, payload = excluded.payload",
+                (thread_id, run_id, int(seq), node, json.dumps(payload, ensure_ascii=False)),
+            )
+            conn.commit()
 
     def events(self, thread_id):
-        return self._get("poc_agent_events", {"thread_id": f"eq.{thread_id}", "select": "run_id,seq,node,payload",
-                                              "order": "created_at,seq"})
+        with self._connect() as conn:
+            rows = conn.execute(
+                "select run_id, seq, node, payload from public.poc_agent_events "
+                "where thread_id = %s order by created_at, seq",
+                (thread_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]

@@ -1,7 +1,7 @@
 """Mock adapters for Gate C / C-1: embedding, document repository and object storage, with no network.
 
-These stand in for OpenAI embeddings, a Supabase document/version schema and Supabase Storage until C-2/C-3
-are approved. They model the behaviour the real adapters must keep, so batch and online code is written once:
+These stand in for OpenAI embeddings, PostgreSQL document/version tables and local disk storage in MOCK mode.
+They model the behaviour the live adapters must keep, so batch and online code is written once:
 
   MockEmbedder    deterministic unit vectors (same text -> same vector), request counting, failure injection
   MockRepository  documents keyed by logical document_key with numbered versions; the file SHA-256 is unique
@@ -11,7 +11,7 @@ are approved. They model the behaviour the real adapters must keep, so batch and
                   persistence (atomic replace) so a local mock run can be resumed; failure injection
   MockStorage     content-addressed files under a local directory (key = sha256.pdf), never overwritten
 
-A Mock result is never evidence of Supabase, Storage or Vercel behaviour (those are NOT_VERIFIED until C-2/C-3).
+A Mock result is never evidence of live PostgreSQL or OpenAI behaviour.
 """
 from __future__ import annotations
 
@@ -222,7 +222,7 @@ class MockRepository:
 
 
 class MockStorage:
-    """Content-addressed local files standing in for Supabase Storage (no upload anywhere)."""
+    """Content-addressed local files for MOCK PDF storage (no upload anywhere)."""
 
     def __init__(self, root: Path, fail: bool = False):
         self.root, self.fail = Path(root), fail

@@ -2,7 +2,7 @@
 
 Order (enforced; nothing external happens before step 9):
  1 validate file  2 sha256  3 parse all pages  4 page quality  5 parser choice/fallback
- 6 final gate  7 chunk  8 chunk quality  9 embed  10 Supabase upsert  11 report
+ 6 final gate  7 chunk  8 chunk quality  9 embed  10 PostgreSQL upsert  11 report
 
 Parsers: AUTO = pypdf, then pypdfium2 if pypdf is not PASS.
 WARN blocks unless --allow-warn; FAIL always blocks (no flag overrides it).
@@ -13,10 +13,9 @@ input PDF), 3 embedding failed or returned invalid vectors (nothing written), 4 
 Usage (unchanged):   python scripts/ingest.py file.pdf --approved
 Parse + gate only:   python scripts/ingest.py file.pdf --dry-run
 
-Execution controls (B03-24B): every external request is sent once. The OpenAI SDK, LangChain and the
-Supabase/PostgREST client all run with retries disabled, and the HTTP clients count the requests they send
-(embedding_http_requests / db_http_requests in the report). HTTP_TIMEOUT_S is an httpx per-phase limit
-(connect, write, pool, and read = longest wait between received bytes), not a wall-clock cap on a request.
+Execution controls (B03-24B): every external request is sent once. The OpenAI SDK / LangChain client runs
+with retries disabled, HTTP requests are counted by the client hook, and PostgreSQL writes run via psycopg
+against DATABASE_URL with explicit timeout.
 """
 from __future__ import annotations
 
@@ -75,14 +74,38 @@ def default_embedder(*, client=None):
                             check_embedding_ctx_length=False, http_client=client)
 
 
-def default_db(*, client=None):
-    from supabase import create_client
-    from supabase.lib.client_options import SyncClientOptions
-    # postgrest_client_retry=False: no automatic resend (by default postgrest-py retries GET/HEAD on 503/520
-    # and network errors; the upsert is a POST and was never retried, but nothing is resent now).
-    # With an explicit httpx client, the timeout comes from that client (HTTP_TIMEOUT_S).
-    options = SyncClientOptions(postgrest_client_retry=False, postgrest_client_timeout=HTTP_TIMEOUT_S, httpx_client=client)
-    return create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"], options=options)
+class _PostgresChunksTable:
+    def __init__(self, repo, counter: HttpCounter | None = None):
+        self.repo, self.counter = repo, counter
+
+    def upsert(self, rows: list[dict]):
+        return self._Exec(self.repo, rows, self.counter)
+
+    class _Exec:
+        def __init__(self, repo, rows, counter):
+            self.repo, self.rows, self.counter = repo, rows, counter
+
+        def execute(self):
+            if self.counter is not None:
+                self.counter(None)
+            self.repo.upsert_legacy_chunks(self.rows)
+            return self
+
+
+class _PostgresDB:
+    def __init__(self, dsn: str, timeout_s: float = HTTP_TIMEOUT_S, counter: HttpCounter | None = None):
+        from scripts.pg_adapters import PostgresRepository
+        self.repo = PostgresRepository(dsn, timeout_s=timeout_s)
+        self.counter = counter
+
+    def table(self, name: str):
+        if name != "poc_chunks":
+            raise ValueError(f"unsupported table: {name}")
+        return _PostgresChunksTable(self.repo, self.counter)
+
+
+def default_db(*, counter: HttpCounter | None = None):
+    return _PostgresDB(os.environ["DATABASE_URL"], timeout_s=HTTP_TIMEOUT_S, counter=counter)
 
 
 @dataclass
@@ -150,7 +173,7 @@ def run(pdf: Path, *, approved: bool, dry_run: bool = False, strategy: str = "au
     else:
         model, dim = embedder_factory(), embedding_dim
     if db_factory is default_db:
-        db = default_db(client=http_client(db_counter, http_transport))
+        db = default_db(counter=db_counter)
         rep.db_http_requests = 0
     else:
         db = db_factory()

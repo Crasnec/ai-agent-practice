@@ -2,7 +2,7 @@
 
 Modules:
   harness     run limits, per-node gates, error classes, usage/cost accounting (the control structure of a run)
-  store       run/thread state, call ledger, cumulative usage caps, checkpoints, memory (SQLite local / Supabase REST)
+  store       run/thread state, call ledger, cumulative usage caps, checkpoints, memory (SQLite MOCK / PostgreSQL LIVE)
   checkpoint  LangGraph BaseCheckpointSaver over the store (persistent checkpoints, resume in another process)
   retrieval   LangChain Embeddings/BaseRetriever, hybrid search (vector + keyword), RRF, rerank, evidence selection
   context     context token budget, extractive compression, working-memory references

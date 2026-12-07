@@ -47,32 +47,14 @@ async function asJson(response) {
   return { kind: body !== null ? 'json' : 'non-json', status: response.status, ok: response.ok, body };
 }
 
-// Gate C: one PDF per request. Mock mode sends the PDF in the request body; supabase mode (C-3) asks the API for a
-// one-time upload ticket, uploads the PDF straight to the private Storage bucket through the signed URL (the PDF never
-// passes through the API function), then asks the API to verify and process it. The ticket secret and signed URL stay
-// in this function's memory only and are never displayed.
+// Gate C: one PDF per request, uploaded directly to POST /api/documents (both mock and live modes).
 async function registerPdf(file, token) {
   const auth = { Authorization: 'Bearer ' + token };
   try {
-    const policy = await asJson(await fetch('/api/documents/policy'));
-    if (policy.body?.upload !== 'signed-url') {
-      return await asJson(await fetch('/api/documents', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/pdf', 'X-Filename': encodeURIComponent(file.name), ...auth },
-        body: file,
-      }));
-    }
-    const ticket = await asJson(await fetch('/api/documents/uploads', {
+    return await asJson(await fetch('/api/documents', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...auth },
-      body: JSON.stringify({ filename: file.name, size: file.size }),
-    }));
-    if (ticket.status !== 201) return ticket;
-    const put = await fetch(ticket.body.upload_url, { method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: file });
-    if (!put.ok) return { kind: 'storage', status: put.status, ok: false, body: { status: 'UPLOAD_FAILED', reason: 'STORAGE_HTTP_' + put.status } };
-    return await asJson(await fetch(`/api/documents/uploads/${encodeURIComponent(ticket.body.upload_id)}/complete`, {
-      method: 'POST',
-      headers: { 'X-Upload-Secret': ticket.body.upload_secret, ...auth },
+      headers: { 'Content-Type': 'application/pdf', 'X-Filename': encodeURIComponent(file.name), ...auth },
+      body: file,
     }));
   } catch {
     return { kind: 'network', status: null, body: null };

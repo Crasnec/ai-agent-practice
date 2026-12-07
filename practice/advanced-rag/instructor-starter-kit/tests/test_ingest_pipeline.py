@@ -324,6 +324,6 @@ def test_dpq20_same_ids_are_safe_without_delete():
 
 def test_schema_has_no_delete_grant_for_service_role():
     """Documents why stale rows cannot be removed by the ingest key today (see PDF_REINGESTION_PLAN)."""
-    sql = (KIT / "supabase" / "schema.sql").read_text(encoding="utf-8").lower()
+    sql = (KIT / "db" / "schema.sql").read_text(encoding="utf-8").lower()
     assert "grant select, insert, update on public.poc_chunks to service_role" in sql
     assert "delete" not in sql

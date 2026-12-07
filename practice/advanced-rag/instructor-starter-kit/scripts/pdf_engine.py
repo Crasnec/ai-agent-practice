@@ -95,7 +95,7 @@ def normalize_document_key(key: str) -> str:
 
 @dataclass(frozen=True)
 class ProcessingLimits:
-    """Online processing policy (configurable per deployment; not Vercel's own limits)."""
+    """Online processing policy (configurable per deployment)."""
     max_bytes: int = 10 * 1024 * 1024
     max_pages: int = 30
     time_budget_s: float = 60.0
@@ -281,11 +281,11 @@ def classify_error(exc: BaseException) -> dict:
         kind = "CONNECTION"
     elif isinstance(status, int):
         kind = f"HTTP_{status}"
-    elif "APIError" in names and type(exc).__module__.startswith("postgrest"):
-        kind = "DB_API_ERROR"  # PostgREST error response; it carries the SQL/PostgREST code, not the HTTP status
+    elif "DatabaseError" in names or type(exc).__module__.startswith("psycopg"):
+        kind = "DB_API_ERROR"
     else:
         kind = "ERROR"
-    code = getattr(exc, "code", None)
+    code = getattr(exc, "sqlstate", None) or getattr(exc, "code", None)
     return {"kind": kind, "type": type(exc).__name__, "status_code": status if isinstance(status, int) else None,
             "code": code if isinstance(code, str) and len(code) <= 16 else None}
 

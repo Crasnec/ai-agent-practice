@@ -7,13 +7,12 @@
          --max-embedding-requests 15 --max-cost-usd 0.01 --env-file .env                                  # real load
 
 Modes: dry-run (parse + quality gates + chunking; no embedding, no storage), mock (Mock embedding + Mock repository,
-network-free) and live (Gate C / C-2: OpenAI embeddings + Supabase poc_documents/poc_chunks through
-scripts/saas_adapters.py). live needs --approved, --run-id (stored on every record: the cleanup scope),
---max-embedding-requests (hard cap, checked before each request is sent) and --max-cost-usd (estimated stop line,
-checked before each document); it reads OPENAI_API_KEY / SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY from the
-environment or read-only from --env-file, never prints them, sends every request once (no retries) and records the
-HTTP requests actually sent by type. A new version is activated only after all its chunks are stored
-(poc_activate_document); a file whose chunks already exist as Gate B legacy rows is refused (LEGACY_PROTECTED).
+network-free) and live (OpenAI embeddings + PostgreSQL poc_documents/poc_chunks through scripts/pg_adapters.py).
+live needs --approved, --run-id (stored on every record: the cleanup scope), --max-embedding-requests (hard cap,
+checked before each request is sent) and --max-cost-usd (estimated stop line, checked before each document); it reads
+OPENAI_API_KEY / DATABASE_URL from the environment or read-only from --env-file, never prints them, sends every request
+once (no retries) and records the requests actually sent by type. A new version is activated only after all its chunks
+are stored (poc_activate_document); a file whose chunks already exist as legacy rows is refused (LEGACY_PROTECTED).
 
 Manifest (JSON, written atomically after every document, never into an input file):
   - one entry per distinct file SHA-256: files, logical document_key, status, stage, gate results, reasons,
@@ -101,7 +100,7 @@ def live_settings(env_file: Path | None) -> dict:
     if env_file:
         from dotenv import dotenv_values
         values = dotenv_values(env_file)
-    out = {k: os.environ.get(k) or values.get(k) for k in ("OPENAI_API_KEY", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY")}
+    out = {k: os.environ.get(k) or values.get(k) for k in ("OPENAI_API_KEY", "DATABASE_URL")}
     missing = [k for k, v in out.items() if not v]
     if missing:
         raise ValueError("missing settings for --mode live: " + ", ".join(missing))
@@ -109,18 +108,17 @@ def live_settings(env_file: Path | None) -> dict:
 
 
 def live_adapters(a):
-    from scripts.saas_adapters import OpCounter, OpenAIEmbedder, RequestBudget, SupabaseRepository
+    from scripts.pg_adapters import OpCounter, OpenAIEmbedder, PostgresRepository, RequestBudget
     s = live_settings(a.env_file)
     counter = OpCounter()
     budget = RequestBudget({"embedding": a.max_embedding_requests})
-    repo = SupabaseRepository(s["SUPABASE_URL"], s["SUPABASE_SERVICE_ROLE_KEY"], run_id=a.run_id, counter=counter,
-                              deadline_s=600)
+    repo = PostgresRepository(s["DATABASE_URL"], run_id=a.run_id, counter=counter, deadline_s=600)
     embedder = OpenAIEmbedder(s["OPENAI_API_KEY"], counter=counter, budget=budget)
     return repo, embedder, counter
 
 
 def estimated_cost(rows: list[dict]) -> float:
-    from scripts.saas_adapters import EMBEDDING_PRICE_PER_1M, estimate_tokens
+    from scripts.pg_adapters import EMBEDDING_PRICE_PER_1M, estimate_tokens
     return estimate_tokens([r["content"] for r in rows]) * EMBEDDING_PRICE_PER_1M / 1_000_000
 
 
@@ -294,7 +292,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("inputs", type=Path, nargs="+", help="PDF files and/or directories (*.pdf)")
     p.add_argument("--manifest", type=Path, required=True, help="processing manifest (created or resumed)")
     p.add_argument("--mode", choices=("dry-run", "mock", "live"), default="dry-run",
-                   help="dry-run (default), mock (Mock embedding + repository) or live (OpenAI + Supabase)")
+                   help="dry-run (default), mock (Mock embedding + repository) or live (OpenAI + PostgreSQL)")
     p.add_argument("--approved", action="store_true", help="live: confirms the PDFs are approved for external transfer")
     p.add_argument("--run-id", help="live: run identifier stored on every record (letters, digits, - _)")
     p.add_argument("--max-cost-usd", type=float, default=0.01, help="live: estimated embedding cost stop line")

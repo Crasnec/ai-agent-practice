@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import re
 
-from scripts.saas_adapters import estimate_tokens
+from scripts.pg_adapters import estimate_tokens
 
 CONTEXT_TOKEN_BUDGET = 2400
 _SENT = re.compile(r"(?<=[.!?。])\s+|\n+")

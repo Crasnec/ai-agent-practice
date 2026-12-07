@@ -111,7 +111,7 @@ def is_regulation(question: str) -> bool:
     return False
 
 # Retrieval RPC (Gate C): poc_match_chunks (Gate B, default, searches every row) or poc_match_active_chunks
-# (supabase/migrations/002: ACTIVE document versions + legacy Gate B rows). Any other value fails closed.
+# (db/migrations/002: ACTIVE document versions + legacy Gate B rows). Any other value fails closed.
 RETRIEVAL_RPCS = ("poc_match_chunks", "poc_match_active_chunks")
 
 def retrieval_rpc() -> str:
@@ -121,8 +121,8 @@ def retrieval_rpc() -> str:
     return name
 
 # Data mode (Gate C / IMP-47). legacy (default): Gate B behaviour, unchanged. hybrid: versioned documents exist, so
-# retrieval is ALWAYS active-only (poc_match_active_chunks_multi, supabase/migrations/003) with candidate expansion,
-# notice separation and material metadata. Hybrid is implied by ONLINE_INGEST_MODE=supabase. In hybrid mode a
+# retrieval is ALWAYS active-only (poc_match_active_chunks_multi, db/migrations/003) with candidate expansion,
+# notice separation and material metadata. Hybrid is implied by ONLINE_INGEST_MODE=live. In hybrid mode a
 # RETRIEVAL_RPC naming the all-versions RPC fails closed (503) before any provider call; so does an unknown mode.
 DATA_MODES = ("legacy", "hybrid")
 HYBRID_RPC = "poc_match_active_chunks_multi"
@@ -131,9 +131,9 @@ def data_mode() -> str:
     mode = (os.getenv("RAG_DATA_MODE") or "").strip().lower()
     if mode and mode not in DATA_MODES:
         raise ValueError("RAG_DATA_MODE must be legacy or hybrid")
-    if (os.getenv("ONLINE_INGEST_MODE") or "").strip().lower() == "supabase":
+    if (os.getenv("ONLINE_INGEST_MODE") or "").strip().lower() == "live":
         if mode == "legacy":
-            raise ValueError("ONLINE_INGEST_MODE=supabase requires RAG_DATA_MODE=hybrid (versioned documents)")
+            raise ValueError("ONLINE_INGEST_MODE=live requires RAG_DATA_MODE=hybrid (versioned documents)")
         return "hybrid"
     return mode or "legacy"
 
@@ -160,14 +160,16 @@ HYBRID_SYSTEM = (
 def route(s: State):
     return {"route": "regulation" if is_regulation(s["question"]) else "prevention"}
 
+def _db_repo():
+    from scripts.pg_adapters import PostgresRepository
+    return PostgresRepository(os.environ["DATABASE_URL"], timeout_s=LIVE_TIMEOUT_DB_S)
+
 def retrieve(s: State):
     if not s["live"]:
         return {"evidence": []}
     from langchain_openai import OpenAIEmbeddings
-    from supabase import create_client
-    from supabase.lib.client_options import SyncClientOptions
-    # One request each, no retries; raw text (no tiktoken encoding download). Every HTTP request actually sent
-    # is counted by the client's event hook, so the reported counts are measured, not assumed.
+    # One request each, no retries; raw text (no tiktoken encoding download). Every request actually sent
+    # is counted, so the reported counts are measured, not assumed.
     # Configuration is validated before any provider call: a misconfiguration costs nothing (fails closed, 503).
     hybrid = data_mode() == "hybrid"
     rpc = hybrid_rpc() if hybrid else retrieval_rpc()
@@ -175,14 +177,13 @@ def retrieve(s: State):
     embedder = OpenAIEmbeddings(model="text-embedding-3-small", request_timeout=LIVE_TIMEOUT_EMBED_S, max_retries=0,
                                 check_embedding_ctx_length=False,
                                 http_client=counted_client(sent, "embedding", LIVE_TIMEOUT_EMBED_S))
-    db = create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_ROLE_KEY"],
-                       options=SyncClientOptions(postgrest_client_retry=False, postgrest_client_timeout=LIVE_TIMEOUT_DB_S,
-                                                 httpx_client=counted_client(sent, "db", LIVE_TIMEOUT_DB_S)))
+    db = _db_repo()
     if hybrid:
         from scripts.evidence import CANDIDATES, question_parts, select_evidence
         queries = [s["question"], *question_parts(s["question"])]
         vectors = embedder.embed_documents(queries)      # one embedding request for the question and its parts
-        rows = db.rpc(rpc, {"query_embeddings": vectors, "match_count": CANDIDATES, "include_legacy": True}).execute().data
+        rows = db.match_active_chunks_multi(vectors, match_count=CANDIDATES, include_legacy=True)
+        sent["db"] = sent.get("db", 0) + 1
         keys = ("query_index", "rank", "id", "source", "page", "content")
         if not isinstance(rows, list) or any(not isinstance(r, dict) or not all(k in r for k in keys) for r in rows):
             raise ValueError("Invalid retrieval result")
@@ -191,8 +192,9 @@ def retrieve(s: State):
                                                 "retrieval": {"rpc": rpc, "query_parts": len(queries) - 1,
                                                               "candidates": len(rows)}}}
     vector = embedder.embed_query(s["question"])
-    args = {"query_embedding": vector, "match_count": 4}
-    rows = db.rpc(rpc, args).execute().data
+    rows = (db.match_active_chunks(vector, match_count=4)
+            if rpc == "poc_match_active_chunks" else db.match_chunks(vector, match_count=4))
+    sent["db"] = sent.get("db", 0) + 1
     # Reject malformed retrieval payloads; never pass arbitrary objects to the model.
     if not isinstance(rows, list) or any(not isinstance(r, dict) or not all(k in r for k in ("id", "source", "page", "content")) for r in rows):
         raise ValueError("Invalid retrieval result")
@@ -308,8 +310,7 @@ app.include_router(documents_router)
 # Gate D: integrated agent API and MCP endpoint (separate paths; /api/query above is unchanged). Imported defensively
 # like the registration router: if the agent modules cannot load, the rest of the API keeps working.
 class _MCPPath:
-    """Dispatches /api/mcp and /api/mcp/ to the MCP ASGI app. A Starlette Mount needs the trailing slash, which the
-    Vercel rewrite source /api/:path* does not match (the edge answered 404 in the Gate D Preview check)."""
+    """Dispatches both /api/mcp and /api/mcp/ to the MCP ASGI app without trailing-slash redirects."""
 
     def __init__(self, app, mcp):
         self.app, self.mcp = app, mcp

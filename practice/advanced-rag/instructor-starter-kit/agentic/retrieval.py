@@ -182,56 +182,77 @@ class LocalSearchBackend:
         return list(seen.values())
 
 
-class SupabaseSearchBackend:
-    """RPC poc_match_hybrid (migration 004): vector + pg_trgm keyword channels for ACTIVE versions (+ legacy Gate B rows
-    unless a material scope excludes them). keyword="bm25" asks the RPC for the vector channel only and ranks keywords in
-    Python over poc_agent_corpus (the fallback the PM approved if pg_trgm is not effective for Korean)."""
+class PostgresSearchBackend:
+    """RPC poc_match_hybrid (db/migrations/004): pgvector + pg_trgm keyword channels for ACTIVE versions (+ legacy rows
+    unless a material scope excludes them). keyword="bm25" asks SQL for the vector channel only and ranks keywords in
+    Python over poc_agent_corpus."""
 
-    name = "supabase"
+    name = "postgres"
 
-    def __init__(self, url: str, key: str, *, counter: dict, timeout_s: float = 15.0, keyword: str = "pg_trgm", transport=None):
-        import httpx
+    def __init__(self, dsn: str, *, counter: dict | None = None, timeout_s: float = 15.0, keyword: str = "pg_trgm",
+                 connect=None):
         if keyword not in ("pg_trgm", "bm25"):
             raise ValueError("AGENT_KEYWORD must be pg_trgm or bm25")
+        self.dsn = dsn
         self.keyword = keyword
-        self.base = url.rstrip("/") + "/rest/v1"
-        self.counter = counter
-        hooks = {"request": [lambda req: self.counter.__setitem__("db", self.counter.get("db", 0) + 1)]}
-        self._c = httpx.Client(timeout=httpx.Timeout(timeout_s), transport=transport or httpx.HTTPTransport(retries=0),
-                               headers={"apikey": key, "Authorization": "Bearer " + key}, event_hooks=hooks)
+        self.counter = counter if counter is not None else {}
+        self.timeout_s = timeout_s
+        self._connect_fn = connect
         self._corpus = None
 
-    def _rpc(self, name, args):
-        r = self._c.post(f"{self.base}/rpc/{name}", json=args)
-        if r.status_code >= 400:
-            raise RuntimeError(f"search RPC HTTP {r.status_code}")
-        rows = r.json()
-        if not isinstance(rows, list) or any(not isinstance(x, dict) or "id" not in x or "content" not in x for x in rows):
-            raise ValueError("Invalid retrieval result")
-        return rows
+    def _connect(self):
+        self.counter["db"] = self.counter.get("db", 0) + 1
+        if self._connect_fn is not None:
+            return self._connect_fn()
+        import psycopg
+        from psycopg.rows import dict_row
+        return psycopg.connect(self.dsn, row_factory=dict_row, connect_timeout=max(int(self.timeout_s), 1))
 
     def search(self, vector, terms, k, materials=None, keyword=True):
+        import json
         use_sql_kw = keyword and self.keyword == "pg_trgm"
-        rows = self._rpc("poc_match_hybrid", {"query_embedding": vector, "query_terms": terms if use_sql_kw else [],
-                                              "match_count": k, "p_materials": materials, "include_legacy": materials is None})
+        vec_arg = json.dumps(vector) if vector is not None else None
+        terms_arg = json.dumps(terms if use_sql_kw else [], ensure_ascii=False)
+        with self._connect() as conn:
+            rows = conn.execute(
+                "select channel, rank, id, source, page, content, similarity, keyword_score, "
+                "document_id, document_key, version, material, notice "
+                "from public.poc_match_hybrid(%s::jsonb, %s::jsonb, %s, %s::text[], %s)",
+                (vec_arg, terms_arg, int(k), materials, materials is None),
+            ).fetchall()
+        out = [dict(r) for r in rows]
+        if any(not isinstance(x, dict) or "id" not in x or "content" not in x for x in out):
+            raise ValueError("Invalid retrieval result")
         if keyword and self.keyword == "bm25" and terms:
             if self._corpus is None:
-                self._corpus = [_row_doc(x) for x in self._rpc("poc_agent_corpus", {"p_materials": materials,
-                                                                                    "include_legacy": materials is None})]
+                with self._connect() as conn:
+                    corpus_rows = conn.execute(
+                        "select id, source, page, content, document_id, document_key, version, material, notice "
+                        "from public.poc_agent_corpus(%s::text[], %s)",
+                        (materials, materials is None),
+                    ).fetchall()
+                self._corpus = [_row_doc(dict(x)) for x in corpus_rows]
             ranked = bm25_rank(terms, [{**d, "content": strip_notice(d["content"], d.get("notice"))} for d in self._corpus])
             by_id = {d["id"]: d for d in self._corpus}
-            rows += [{**by_id[d["id"]], "channel": "keyword", "rank": i + 1, "similarity": None, "keyword_score": s}
-                     for i, (s, d) in enumerate(ranked[:k])]
-        return rows
+            out += [{**by_id[d["id"]], "channel": "keyword", "rank": i + 1, "similarity": None, "keyword_score": s}
+                    for i, (s, d) in enumerate(ranked[:k])]
+        return out
 
     def get_chunks(self, ids):
-        return [_row_doc(x) for x in self._rpc("poc_agent_get_chunks", {"p_ids": list(ids)})]
+        if not ids:
+            return []
+        with self._connect() as conn:
+            rows = conn.execute(
+                "select id, source, page, content, document_id, document_key, version, material, notice "
+                "from public.poc_agent_get_chunks(%s::text[])",
+                (list(ids),),
+            ).fetchall()
+        return [_row_doc(dict(x)) for x in rows]
 
     def documents(self, document_key):
-        r = self._c.post(f"{self.base}/rpc/poc_agent_document_status", json={"p_document_key": document_key})
-        if r.status_code >= 400:
-            raise RuntimeError(f"status RPC HTTP {r.status_code}")
-        return r.json()
+        with self._connect() as conn:
+            row = conn.execute("select public.poc_agent_document_status(%s) as res", (document_key,)).fetchone()
+        return list((row or {}).get("res") or [])
 
 
 # ---------------- fusion, rerank, selection ----------------

@@ -1,4 +1,4 @@
-"""LangGraph checkpointer over the agent store (SQLite locally, Supabase REST in LIVE): a real `BaseCheckpointSaver`
+"""LangGraph checkpointer over the agent store (SQLite in MOCK, PostgreSQL in LIVE): a real `BaseCheckpointSaver`
 (get_tuple / list / put / put_writes / get_next_version), so `graph.invoke(None, {"configurable": {"thread_id": ...}})`
 resumes a run in another process from the last saved super-step.
 

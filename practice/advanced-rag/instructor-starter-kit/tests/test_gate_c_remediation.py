@@ -114,7 +114,7 @@ def test_r09_materials_one_per_document_legacy_unlisted():
 # ---------------- data mode / IMP-47 ----------------
 def test_r10_data_mode_rules(monkeypatch):
     assert poc.data_mode() == "legacy"
-    monkeypatch.setenv("ONLINE_INGEST_MODE", "supabase")
+    monkeypatch.setenv("ONLINE_INGEST_MODE", "live")
     assert poc.data_mode() == "hybrid"
     monkeypatch.setenv("RAG_DATA_MODE", "legacy")
     with pytest.raises(ValueError):
@@ -130,26 +130,13 @@ def test_r10_data_mode_rules(monkeypatch):
         poc.hybrid_rpc()
 
 
-class HybridUpstream(Upstream):
-    def __init__(self, rows):
-        super().__init__()
-        self.rows, self.multi_req = rows, []
-
-    def handler(self, request):
-        if request.url.host == "db.test" and request.url.path.endswith("/rpc/poc_match_active_chunks_multi"):
-            self.multi_req.append(request)
-            return httpx.Response(200, json=self.rows)
-        return super().handler(request)
-
-
 @pytest.fixture
 def hybrid(upstream, monkeypatch):
     rows = [row(0, 1, "doc-a", 1, f"{NOTICE}\n발판 폭은 40센티미터 이상이다"), row(0, 2, None, 3, "실제 문서 근거"),
             row(1, 1, "doc-a", 1, f"{NOTICE}\n발판 폭은 40센티미터 이상이다"), row(2, 1, "doc-b", 2, "난간 높이는 120센티미터이다")]
-    up = HybridUpstream(rows)
-    monkeypatch.setattr(poc, "_transport", lambda: httpx.MockTransport(up.handler))
+    upstream.multi_rows = rows
     monkeypatch.setenv("RAG_DATA_MODE", "hybrid")
-    return up
+    return upstream
 
 
 def live(q):
@@ -158,8 +145,8 @@ def live(q):
 
 
 @pytest.mark.parametrize("env", [{"RAG_DATA_MODE": "hybrid", "RETRIEVAL_RPC": "poc_match_chunks"},
-                                 {"ONLINE_INGEST_MODE": "supabase", "RETRIEVAL_RPC": "poc_match_chunks"},
-                                 {"ONLINE_INGEST_MODE": "supabase", "RAG_DATA_MODE": "legacy"},
+                                 {"ONLINE_INGEST_MODE": "live", "RETRIEVAL_RPC": "poc_match_chunks"},
+                                 {"ONLINE_INGEST_MODE": "live", "RAG_DATA_MODE": "legacy"},
                                  {"RAG_DATA_MODE": "bogus"}])
 def test_r11_misconfigured_mode_fails_closed_before_any_provider_call(upstream, monkeypatch, env):
     for k, v in env.items():
@@ -175,7 +162,7 @@ def test_r12_hybrid_one_embedding_one_rpc_one_llm_and_parts_batched(hybrid):
     body = r.json()
     assert len(hybrid.emb_req) == 1 and len(hybrid.multi_req) == 1 and len(hybrid.chat_req) == 1 and not hybrid.rpc_req
     assert len(json.loads(hybrid.emb_req[0].content)["input"]) == 3          # question + 2 parts, one request
-    args = json.loads(hybrid.multi_req[0].content)
+    args = hybrid.multi_req[0]
     assert len(args["query_embeddings"]) == 3 and args["match_count"] == ev.CANDIDATES and args["include_legacy"] is True
     assert body["usage"]["http_requests"] == {"embedding": 1, "db": 1, "llm": 1}
     assert body["usage"]["embedding_calls"] == 1 and body["usage"]["llm_calls"] == 1
@@ -202,7 +189,7 @@ def test_r14_legacy_mode_prompt_and_rpc_unchanged(upstream):
     sent = json.loads(upstream.chat_req[0].content)["messages"]
     assert sent[0]["content"] == poc.LEGACY_SYSTEM
     assert set(json.loads(sent[1]["content"])) == {"role", "question", "evidence"}
-    assert len(upstream.rpc_req) == 1 and json.loads(upstream.rpc_req[0].content)["match_count"] == 4
+    assert len(upstream.rpc_req) == 1 and upstream.rpc_req[0]["match_count"] == 4
 
 
 def test_r15_hybrid_mock_query_unchanged(monkeypatch):
@@ -241,7 +228,7 @@ def test_r17_batch_cli_notice_validated(tmp_path):
 
 def test_r18_migration_003_is_additive():
     from pathlib import Path
-    sql = (Path(__file__).resolve().parents[1] / "supabase/migrations/003_gate_c_material_metadata.sql").read_text(encoding="utf-8")
+    sql = (Path(__file__).resolve().parents[1] / "db/migrations/003_gate_c_material_metadata.sql").read_text(encoding="utf-8")
     body = "\n".join(l for l in sql.splitlines() if not l.strip().startswith("--")).lower()
     assert "poc_match_chunks(" not in body and "alter table public.poc_chunks" not in body
     assert "delete " not in body and "truncate" not in body and "drop " not in body

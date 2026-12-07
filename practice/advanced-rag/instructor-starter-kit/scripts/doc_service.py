@@ -2,7 +2,7 @@
 
 The processing itself is scripts/pdf_engine.py (one engine); this module only adds the document/version
 bookkeeping around it, through a repository and an embedder adapter (scripts/adapters.py Mock, or
-scripts/saas_adapters.py Supabase/OpenAI).
+scripts/pg_adapters.py PostgreSQL/OpenAI).
 
 Record states: PROCESSING -> ACTIVE (stored and searchable) | QUALITY_BLOCKED | LOCAL_REQUIRED | INVALID | FAILED.
 A new version becomes ACTIVE only after ALL of its chunks are stored and the repository has re-checked the stored

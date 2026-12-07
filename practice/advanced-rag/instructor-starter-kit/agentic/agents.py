@@ -29,7 +29,7 @@ from agentic.harness import Harness, HarnessStop, UncertainCall, classify
 from agentic.retrieval import CANDIDATES, HybridRetriever, doc_to_candidate, is_relevant, keyword_terms, select_final
 from agentic.verify import FULL_ID, verify
 from scripts.evidence import _JOINT, _MIN_PART
-from scripts.saas_adapters import estimate_tokens
+from scripts.pg_adapters import estimate_tokens
 
 TERMINAL = ("DONE", "ABSTAINED", "BLOCKED", "STOPPED", "CANCELLED")
 MAX_PARTS = 3     # sub-questions per run (harness limits are sized for 3: see Limits.max_agent_calls)

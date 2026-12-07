@@ -22,8 +22,8 @@ NUM = re.compile(r"(?<![0-9a-f:])\d+(?:\.\d+)?")
 LEGAL = re.compile(r"(산업안전보건법|[가-힣]+법\s*제\s*\d+\s*조|시행령|시행규칙|고시|법령|법률|조항|제\s*\d+\s*조|법적\s*의무|법정)")
 NEGATION = re.compile(r"(아니|아님|아닙|아닌|않|없)")
 REAL_CLAIM = re.compile(r"(실제|현행|법정|법적)\s*(산업\s*안전\s*)?(기준|법령|규정|의무)\s*(이다|입니다|이에요|에\s*따르|에\s*따라|으로\s*정해)")
-SECRET = re.compile(r"(sk-[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_-]{20,}|Bearer\s+[A-Za-z0-9._-]{12,}|SUPABASE_SERVICE_ROLE|OPENAI_API_KEY|"
-                    r"POC_TOKEN|LANGSMITH_API_KEY|service_role\s*key)", re.I)
+SECRET = re.compile(r"(sk-[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_-]{20,}|Bearer\s+[A-Za-z0-9._-]{12,}|postgresql://[^\s]+|"
+                    r"DATABASE_URL|OPENAI_API_KEY|POC_TOKEN|LANGSMITH_API_KEY|service_role\s*key)", re.I)
 SOFT_HARD = {"SECRET_LEAK"}
 
 

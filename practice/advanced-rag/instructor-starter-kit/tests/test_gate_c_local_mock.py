@@ -264,14 +264,17 @@ def test_o01_policy_and_defaults(client):
     assert (p["max_bytes"], p["max_pages"], p["time_budget_s"], p["pdfs_per_request"]) == (10485760, 30, 60.0, 1)
 
 
-def test_o02_disabled_by_default_and_no_real_mode(client, monkeypatch):
+def test_o02_disabled_by_default_and_unconfigured_live(client, monkeypatch):
     monkeypatch.delenv("ONLINE_INGEST_MODE")
     assert post(client, fx.korean_tounicode_pdf(KO_PAGES)).status_code == 403
     monkeypatch.setenv("ONLINE_INGEST_MODE", "bogus")  # unknown modes fail closed
     assert post(client, fx.korean_tounicode_pdf(KO_PAGES)).status_code == 503
-    # Gate C / C-3 (PM-approved): supabase mode exists, but never takes the PDF in the request body
-    monkeypatch.setenv("ONLINE_INGEST_MODE", "supabase")
-    assert post(client, fx.korean_tounicode_pdf(KO_PAGES)).status_code == 400
+    monkeypatch.setenv("ONLINE_INGEST_MODE", "live")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    documents.reset_live()
+    assert post(client, fx.korean_tounicode_pdf(KO_PAGES)).status_code == 503
+    documents.reset_live()
 
 
 def test_o03_authorization(client):
