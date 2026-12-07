@@ -17,6 +17,10 @@
 | pgvector version | | NOT_RUN |
 | Vercel Git 연결 / Preview Ready / SHA | | NOT_RUN |
 | Vercel MOCK health | | NOT_RUN |
+| STEP 05 개인 모델/키/예산 준비 (값 제외) | | NOT_RUN |
+| LangSmith 개인 프로젝트/키 및 추적 범위 확인 | | NOT_RUN |
+| RAG 테이블/1536차원/RPC 존재 | | NOT_RUN |
+| 공통 문서 목록 및 개발셋 수령 | | NOT_RUN |
 | Vercel→Supabase 통합 CRUD (별도 API 필요) | | HOLD |
 
 실제 오류 및 복구:

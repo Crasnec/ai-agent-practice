@@ -1,4 +1,4 @@
-# Chapter 00 — Advanced RAG 사전 준비 (v1.1 · 2026-12-07)
+# Chapter 00 — Advanced RAG 사전 준비 (v1.2 · 2026-12-07)
 
 Windows PowerShell 기준 · 정규 강의 시작 전 완료. [공개 원본](https://github.com/GilbertMoon/ai-agent-practice). Private 강의안 저장소는 필요하지 않다. 각 명령은 한 줄씩 실행하고 실패하면 다음 단계로 넘어가지 않는다. 예시 출력은 실행하지 않는다.
 
@@ -91,7 +91,7 @@ No broken requirements found.
 342 passed
 ```
 
-342는 기존 공개 배포 기준이다. 12/7 확인한 공개 main SHA는 `d2eb6bc1a1d013b25ead4277abefb3e080638717`이다. 튜터가 최종 공지한 SHA에서 실제 테스트를 다시 실행하고 수치를 기록한다. 실패 0건과 빌드 성공을 확인한다. 새 창마다 UTF-8 초기화 세 줄을 실행한다. 가상환경 활성화가 필요하면 Starter Kit에서 .\.venv\Scripts\Activate.ps1을 실행한다. 실행 정책 오류가 나면 위의 Python 실행 파일 직접 호출 방식을 사용한다.
+342는 기존 공개 배포 기준이다. 12/7 확인한 이미지 개편 병합 기준 SHA는 `df25c3278a5230c254898b04bc9f2ef9afac0a40`이다. 튜터가 최종 공지한 SHA에서 실제 테스트를 다시 실행하고 수치를 기록한다. 실패 0건과 빌드 성공을 확인한다. 새 창마다 UTF-8 초기화 세 줄을 실행한다. 가상환경 활성화가 필요하면 Starter Kit에서 .\.venv\Scripts\Activate.ps1을 실행한다. 실행 정책 오류가 나면 위의 Python 실행 파일 직접 호출 방식을 사용한다.
 
 **완료 기준:** 개인 Fork, SHA, 로컬 테스트 및 빌드 결과 기록.
 
@@ -232,6 +232,43 @@ Invoke-RestMethod "$url/api/health" | Format-List
 기대: status=ok, MOCK 질문은 근거 부족 보류. 보호된 배포가 401/403이면 승인된 로그인 브라우저에서 확인하고 보호를 해제하지 않는다. health는 DB 연결 증거가 아니다. 실제 모델 호출, 임베딩, 운영 DB 변경은 하지 않는다.
 
 **완료 기준:** CRUD 4개 실제 결과, vector_version, Vercel Git 연결·Preview Ready·커밋 SHA·health 결과 기록. 통합 웹 CRUD가 필수라면 강사가 승인한 별도 테스트 API가 제공될 때까지 HOLD.
+
+## STEP 05 — 실제 RAG 및 LangSmith 사전 준비
+
+[터미널 B · Starter Kit] 기존 .env는 덮어쓰지 않는다. Git 제외 여부가 확인되지 않으면 키를 입력하지 않는다.
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+git check-ignore .env
+git ls-files -- .env
+```
+
+기대: 첫 Git 명령은 .env를 표시하고 마지막 명령은 아무것도 표시하지 않는다. 이미 추적된 비밀 파일은 강사와 처리하고 키를 교체한다.
+
+강사가 지정한 개인별 OpenAI 프로젝트 키 및 실제 채팅 모델, 본인 Supabase URL과 서버 전용 service_role 키를 로컬 .env에 설정한다. POC_TOKEN은 학생별 임의 토큰을 사용한다. 임베딩 모델은 코드에 고정된 text-embedding-3-small(1536차원)이다. 공유 키, 비밀값의 화면 출력·커밋·공개 배포는 금지한다. LIVE_ENABLED=0을 유지하며 이 단계에서 모델이나 임베딩을 호출하지 않는다. 강사와 학생별 총 비용 한도 및 LIVE 요청 상한을 확인한다(프로세스 상한은 총 비용 한도가 아니다).
+
+[LangSmith](https://smith.langchain.com/)에 로그인해 개인 교육 프로젝트를 만들고 개인 API 키를 로컬 .env에 설정한다. LANGSMITH_PROJECT는 실제 프로젝트명, LANGSMITH_TRACING=false로 시작한다. Chapter 01에서 허용된 교육 자료 범위 안에서만 자동 추적을 켠다. Trace에 질문·검색 문서 내용이 포함될 수 있다. 미확인 범위는 추적하지 않는다.
+
+아래 검사는 키 값이 아니라 설정 여부만 출력하고 네트워크를 사용하지 않는다.
+
+```powershell
+.\.venv\Scripts\python.exe -c "from dotenv import dotenv_values; d=dotenv_values('.env'); keys=('OPENAI_API_KEY','CHAT_MODEL','SUPABASE_URL','SUPABASE_SERVICE_ROLE_KEY','POC_TOKEN','LANGSMITH_API_KEY','LANGSMITH_PROJECT'); print('\n'.join(k+': '+('SET' if (d.get(k) or '').strip() else 'MISSING') for k in keys)); print('LIVE_ENABLED='+('OFF' if d.get('LIVE_ENABLED')=='0' else 'CHECK')); print('LANGSMITH_TRACING='+('OFF' if d.get('LANGSMITH_TRACING','false').lower()=='false' else 'CHECK'))"
+```
+
+키 존재 검사만으로 연결 성공을 의미하지 않는다. 강사가 지정한 학생 프로젝트에서 RAG용 schema.sql의 적용 여부를 SQL Editor로 확인한다. 신규 격리 프로젝트에만 강사 확인 후 Starter Kit의 supabase/schema.sql 전체를 적용한다. 기존 데이터·마이그레이션이 있으면 임의 재적용하지 않는다.
+
+```sql
+select to_regclass('public.poc_chunks') as rag_table,
+       (select format_type(a.atttypid,a.atttypmod)
+        from pg_attribute a where a.attrelid=to_regclass('public.poc_chunks')
+        and a.attname='embedding' and not a.attisdropped) as embedding_type,
+       exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+              where n.nspname='public' and p.proname='poc_match_chunks') as rpc_present;
+```
+
+기대: poc_chunks, vector(1536) 또는 스키마가 붙은 동등한 타입, rpc_present=true. 이는 존재 검사이며 실제 RPC/권한/모델 연결은 Chapter 01에서 검증한다.
+
+공통 자료는 [문서·평가셋 준비 안내](../chapter01/corpus_readiness.md)를 따른다. 강사가 제공한 문서와 개발셋만 사용한다. 최종 평가 정답은 공개 저장소에 넣지 않는다. 미제공 자료는 준비 완료로 기록하지 않는다.
 
 ## 완료 기록 제출
 
