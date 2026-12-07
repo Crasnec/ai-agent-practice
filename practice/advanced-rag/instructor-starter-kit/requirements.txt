@@ -1,4 +1,4 @@
-# Instructor Starter Kit runtime (Vercel Python Function installs this file).
+﻿# Instructor Starter Kit runtime (Vercel Python Function installs this file).
 # GENERATED from the verified environment of the 2026-12-05 PoC (no new version selection).
 # Python 3.12. Exact pins; platform-only packages keep their environment marker.
 
@@ -89,3 +89,6 @@ websockets==15.0.1
 xxhash==4.1.0
 yarl==1.25.1
 zstandard==0.25.0
+
+
+psycopg[binary]==3.3.9
