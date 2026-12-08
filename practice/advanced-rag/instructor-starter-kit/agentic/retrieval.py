@@ -204,9 +204,8 @@ class PostgresSearchBackend:
         self.counter["db"] = self.counter.get("db", 0) + 1
         if self._connect_fn is not None:
             return self._connect_fn()
-        import psycopg
-        from psycopg.rows import dict_row
-        return psycopg.connect(self.dsn, row_factory=dict_row, connect_timeout=max(int(self.timeout_s), 1))
+        from scripts.pg_adapters import pg_connection
+        return pg_connection(self.dsn, timeout_s=self.timeout_s)
 
     def search(self, vector, terms, k, materials=None, keyword=True):
         import json

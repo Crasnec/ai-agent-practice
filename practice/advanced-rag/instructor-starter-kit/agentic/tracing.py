@@ -17,7 +17,11 @@ import contextlib
 import os
 import re
 
-SECRET = re.compile(r"(sk-[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_-]{20,}|Bearer\s+[A-Za-z0-9._-]{12,}|lsv2_[A-Za-z0-9_]{12,})")
+SECRET = re.compile(
+    r"(sk-[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_-]{20,}|Bearer\s+[A-Za-z0-9._-]{12,}|"
+    r"lsv2_[A-Za-z0-9_]{12,}|postgres(?:ql)?(?:\+\w+)?://[^\s\"'<>]+)",
+    re.I,
+)
 
 
 def redact(obj):

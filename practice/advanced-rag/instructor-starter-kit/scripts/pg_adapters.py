@@ -12,9 +12,11 @@ Schema: db/schema.sql + db/migrations/002..004.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
+import queue
 import threading
 import time
 from datetime import datetime, timezone
@@ -29,7 +31,6 @@ from scripts.evidence import strip_notice
 
 EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_PRICE_PER_1M = 0.02          # USD per 1M input tokens
-DEFAULT_DATABASE_URL = "postgresql://service_role:poc_local_dev@127.0.0.1:5432/instructor_poc"
 DEFAULT_STORAGE_DIR = Path(__file__).resolve().parent.parent / "local_data" / "storage"
 
 DOC_COLUMNS = (
@@ -201,6 +202,82 @@ def _normalize_doc(rec: dict | None) -> dict | None:
     return out
 
 
+class _PgPool:
+    """Lightweight thread-safe bounded PostgreSQL connection pool (prevents connection exhaustion)."""
+
+    def __init__(self, dsn: str, max_size: int = 16):
+        self.dsn = dsn
+        self.max_size = max(int(max_size), 1)
+        self._sem = threading.BoundedSemaphore(self.max_size)
+        self._idle: queue.LifoQueue = queue.LifoQueue()
+
+    @contextlib.contextmanager
+    def connection(self, timeout_s: float = 15.0):
+        if not self._sem.acquire(timeout=max(float(timeout_s), 1.0)):
+            raise TimeoutError("PostgreSQL connection pool exhausted")
+        conn = None
+        try:
+            while True:
+                try:
+                    cand = self._idle.get_nowait()
+                except queue.Empty:
+                    break
+                if not cand.closed and not cand.broken:
+                    conn = cand
+                    break
+                with contextlib.suppress(Exception):
+                    cand.close()
+            if conn is None:
+                conn = psycopg.connect(self.dsn, row_factory=dict_row, connect_timeout=max(int(timeout_s), 1))
+            yield conn
+            if conn.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+                conn.rollback()
+        except BaseException:
+            if conn is not None:
+                with contextlib.suppress(Exception):
+                    conn.close()
+                conn = None
+            raise
+        finally:
+            if conn is not None and not conn.closed and not conn.broken:
+                self._idle.put(conn)
+            elif conn is not None:
+                with contextlib.suppress(Exception):
+                    conn.close()
+            self._sem.release()
+
+
+_pools_lock = threading.Lock()
+_pools: dict[str, _PgPool] = {}
+
+
+def pg_connection(dsn: str, *, timeout_s: float = 15.0):
+    """Context manager yielding a pooled psycopg connection for `dsn`."""
+    try:
+        max_size = max(int(os.getenv("PG_POOL_MAX_SIZE", "16")), 1)
+    except ValueError:
+        max_size = 16
+    with _pools_lock:
+        pool = _pools.get(dsn)
+        if pool is None:
+            pool = _PgPool(dsn, max_size=max_size)
+            _pools[dsn] = pool
+    return pool.connection(timeout_s=timeout_s)
+
+
+def close_pg_pools() -> None:
+    with _pools_lock:
+        for pool in _pools.values():
+            while True:
+                try:
+                    c = pool._idle.get_nowait()
+                except queue.Empty:
+                    break
+                with contextlib.suppress(Exception):
+                    c.close()
+        _pools.clear()
+
+
 class PostgresRepository:
     """Direct PostgreSQL + pgvector document/version/chunk repository."""
 
@@ -222,7 +299,7 @@ class PostgresRepository:
     def _connect(self):
         if self._connect_fn is not None:
             return self._connect_fn()
-        return psycopg.connect(self.dsn, row_factory=dict_row, connect_timeout=max(int(self.timeout_s), 1))
+        return pg_connection(self.dsn, timeout_s=self.timeout_s)
 
     # --- queries ---
     def get(self, doc_id: str) -> dict | None:
@@ -385,8 +462,13 @@ def seed_dev_corpus(dsn: str | None = None, *, embedder: Any = None, run_id: str
     for ch in chunks:
         by_doc.setdefault(ch["document_key"], []).append(ch)
 
-    repo = PostgresRepository(dsn or os.getenv("DATABASE_URL") or DEFAULT_DATABASE_URL,
-                              run_id=run_id, storage_bucket="bundled-fixture")
+    dsn_val = dsn or os.getenv("DATABASE_URL")
+    if not dsn_val:
+        from dotenv import dotenv_values
+        dsn_val = dotenv_values(Path(__file__).resolve().parent.parent / ".env.local").get("DATABASE_URL")
+    if not dsn_val:
+        raise KeyError("DATABASE_URL")
+    repo = PostgresRepository(dsn_val, run_id=run_id, storage_bucket="bundled-fixture")
     emb = embedder or LocalHashEmbeddings(EMBEDDING_DIM)
     seeded, skipped = 0, 0
     for doc_key, doc_chunks in by_doc.items():

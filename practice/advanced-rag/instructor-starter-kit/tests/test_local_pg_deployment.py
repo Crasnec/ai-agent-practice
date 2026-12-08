@@ -1,8 +1,11 @@
 """Integration tests against the local PostgreSQL + pgvector + pg_trgm instance and unified web server."""
 from __future__ import annotations
 
+import os
+from pathlib import Path
 import uuid
 
+from dotenv import dotenv_values
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
@@ -16,15 +19,19 @@ from api.index import app as api_app
 from scripts import pg_adapters
 from scripts.adapters import MockEmbedder
 from scripts.pdf_engine import EMBEDDING_DIM
-from scripts.pg_adapters import DEFAULT_DATABASE_URL, PostgresRepository
+from scripts.pg_adapters import PostgresRepository
 from tests import pdf_fixtures as fx
 
-ADMIN_DATABASE_URL = "postgresql://runner@127.0.0.1:5432/instructor_poc"
+KIT_DIR = Path(__file__).resolve().parent.parent
+LOCAL_DSN = os.getenv("DATABASE_URL") or dotenv_values(KIT_DIR / ".env.local").get("DATABASE_URL") or ""
+ADMIN_DATABASE_URL = "postgresql:///instructor_poc?host=/tmp/instructor-poc-pgsock"
 
 
 def _pg_available() -> bool:
+    if not LOCAL_DSN:
+        return False
     try:
-        with psycopg.connect(DEFAULT_DATABASE_URL, connect_timeout=2) as conn:
+        with psycopg.connect(LOCAL_DSN, connect_timeout=2) as conn:
             conn.execute("select 1")
         return True
     except Exception:
@@ -53,10 +60,10 @@ def _cleanup_thread(thread_id: str) -> None:
 
 @PG_REQUIRED
 def test_pg_extensions_and_consistency():
-    with psycopg.connect(DEFAULT_DATABASE_URL) as conn:
+    with psycopg.connect(LOCAL_DSN) as conn:
         exts = {r[0] for r in conn.execute("select extname from pg_extension").fetchall()}
     assert {"vector", "pg_trgm"} <= exts
-    repo = PostgresRepository(DEFAULT_DATABASE_URL)
+    repo = PostgresRepository(LOCAL_DSN)
     cons = repo.consistency()
     assert cons["ok"] and cons["active_documents"] >= 8
 
@@ -65,7 +72,7 @@ def test_pg_extensions_and_consistency():
 def test_pg_live_upload_search_and_sqlite_mock_separation(monkeypatch, tmp_path):
     doc_key = f"pgtest-{uuid.uuid4().hex[:8]}"
     token = "pg-test-token"
-    monkeypatch.setenv("DATABASE_URL", DEFAULT_DATABASE_URL)
+    monkeypatch.setenv("DATABASE_URL", LOCAL_DSN)
     monkeypatch.setenv("ONLINE_INGEST_MODE", "live")
     monkeypatch.setenv("LOCAL_STORAGE_DIR", str(tmp_path / "storage"))
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
@@ -117,11 +124,11 @@ def test_pg_live_upload_search_and_sqlite_mock_separation(monkeypatch, tmp_path)
             headers={"X-Agent-User": "pgtester"},
         )
         assert ar.status_code == 200 and ar.json()["status"] == "DONE" and "75" in ar.json()["answer"]
-        assert PostgresAgentStore(DEFAULT_DATABASE_URL).get_thread(ar.json()["thread_id"]) is None
+        assert PostgresAgentStore(LOCAL_DSN).get_thread(ar.json()["thread_id"]) is None
 
         # LIVE PostgreSQL store + hybrid pgvector/pg_trgm backend
-        pg_store = PostgresAgentStore(DEFAULT_DATABASE_URL)
-        pg_backend = PostgresSearchBackend(DEFAULT_DATABASE_URL, keyword="pg_trgm")
+        pg_store = PostgresAgentStore(LOCAL_DSN)
+        pg_backend = PostgresSearchBackend(LOCAL_DSN, keyword="pg_trgm")
         pg_svc = AgentService(Deps(store=pg_store, backend=pg_backend, base_embeddings=LocalHashEmbeddings(EMBEDDING_DIM),
                                    model=None, live=False, scope="pg-test"))
         pg_res = pg_svc.start("사다리 설치 각도는 몇 도인가요?", owner_hash("pgtester"))
@@ -136,7 +143,7 @@ def test_pg_live_upload_search_and_sqlite_mock_separation(monkeypatch, tmp_path)
 
         # pgvector RPCs directly
         qvec = LocalHashEmbeddings(EMBEDDING_DIM).embed_query("사다리 각도 75도")
-        repo = PostgresRepository(DEFAULT_DATABASE_URL)
+        repo = PostgresRepository(LOCAL_DSN)
         assert len(repo.match_chunks(qvec, match_count=2)) == 2
         assert len(repo.match_active_chunks(qvec, match_count=2)) == 2
         assert len(repo.match_active_chunks_multi([qvec], match_count=2)) == 2

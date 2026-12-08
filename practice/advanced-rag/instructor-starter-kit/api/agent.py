@@ -37,6 +37,7 @@ INVISIBLE = "​‌‍⁠﻿"
 _lock = threading.Lock()
 _live = {"n": 0}
 _mock = {}
+_stream_sem = threading.BoundedSemaphore(max(int(os.getenv("AGENT_MAX_STREAMS", "16") or "16"), 1))
 
 
 class RunBody(BaseModel):
@@ -96,6 +97,11 @@ def owner_for(live: bool, session: str, user: str) -> str:
     if not live and USER.match(user or ""):
         return owner_hash("mock:" + user)
     raise HTTPException(401, "X-Agent-Session (LIVE) or X-Agent-User (MOCK) required")
+
+
+def _require_live_enabled() -> None:
+    if os.getenv("LIVE_ENABLED") != "1" or os.getenv("AGENT_LIVE_ENABLED") != "1":
+        raise HTTPException(403, "Agent LIVE disabled")
 
 
 def _live_admit(authorization: str) -> None:
@@ -168,6 +174,8 @@ def stream(body: RunBody, authorization: str = Header(default=""), x_agent_sessi
     if body.live:
         _live_admit(authorization)
     svc = service(body.live)
+    if not _stream_sem.acquire(blocking=False):
+        raise HTTPException(429, "too many concurrent agent streams")
     tid = str(uuid.uuid4())
     q: queue.Queue = queue.Queue()
 
@@ -182,6 +190,7 @@ def stream(body: RunBody, authorization: str = Header(default=""), x_agent_sessi
             q.put(("error", {"error_type": type(exc).__name__}))
         finally:
             q.put(None)
+            _stream_sem.release()
     threading.Thread(target=work, daemon=True).start()
 
     def events():
@@ -199,6 +208,8 @@ def stream(body: RunBody, authorization: str = Header(default=""), x_agent_sessi
 @router.get("/api/agent/runs/{thread_id}")
 def status(thread_id: str, live: bool = False, x_agent_session: str = Header(default=""), x_agent_user: str = Header(default="")):
     from agentic.graph import RunRefused
+    if live:
+        _require_live_enabled()
     owner = owner_for(live, x_agent_session, x_agent_user)
     try:
         return service(live).status(str(uuid.UUID(thread_id)), owner)
@@ -225,6 +236,8 @@ def resume(thread_id: str, live: bool = False, trace: bool = False, authorizatio
 
 @router.post("/api/agent/runs/{thread_id}/cancel")
 def cancel(thread_id: str, live: bool = False, x_agent_session: str = Header(default=""), x_agent_user: str = Header(default="")):
+    if live:
+        _require_live_enabled()
     owner = owner_for(live, x_agent_session, x_agent_user)
     try:
         r = service(live).cancel(str(uuid.UUID(thread_id)), owner)

@@ -1,4 +1,4 @@
-﻿import React, { useState } from 'react';
+import React, { useState } from 'react';
 
 export default function CrudPanel() {
 
@@ -65,9 +65,9 @@ export default function CrudPanel() {
       paddingTop: 16
     }}>
 
-      <h2>Supabase INSERT Test</h2>
+      <h2>PostgreSQL INSERT Test</h2>
 
-      <p>Insert data into your personal database schema.</p>
+      <p>Insert test data into your local PostgreSQL database.</p>
 
       <form onSubmit={submit}>
 
@@ -98,6 +98,7 @@ export default function CrudPanel() {
           onChange={(e) => setContent(e.target.value)}
           style={{
             width: '100%',
+            padding: 8,
             boxSizing: 'border-box'
           }}
         />

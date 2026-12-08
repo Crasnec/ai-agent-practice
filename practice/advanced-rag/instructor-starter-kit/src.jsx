@@ -1,4 +1,4 @@
-﻿import CrudPanel from './CrudPanel.jsx';
+import CrudPanel from './CrudPanel.jsx';
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 

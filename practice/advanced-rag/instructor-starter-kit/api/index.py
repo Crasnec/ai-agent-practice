@@ -1,4 +1,4 @@
-﻿import logging
+import logging
 import os
 import re
 import secrets
@@ -19,6 +19,10 @@ async def utf8_json(request: Request, call_next):
     response = await call_next(request)
     if response.headers.get("content-type") == "application/json":
         response.headers["content-type"] = "application/json; charset=utf-8"
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Cache-Control", "no-store")
     return response
 INVISIBLE = "​‌‍⁠﻿"
 class Query(BaseModel):

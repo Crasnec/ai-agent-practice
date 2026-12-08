@@ -90,8 +90,12 @@ class MCPHttpApp:
         from mcp.server.transport_security import TransportSecuritySettings
         COUNTS["mcp_http"] += 1
         server = build_server(self.tools_factory())
-        mgr = StreamableHTTPSessionManager(app=server._mcp_server, stateless=True, json_response=True,
-                                           security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+        raw_hosts = (os.getenv("MCP_ALLOWED_HOSTS") or "127.0.0.1:*,localhost:*,testserver,testserver:*").strip()
+        allowed_hosts = [h.strip() for h in raw_hosts.split(",") if h.strip()]
+        mgr = StreamableHTTPSessionManager(
+            app=server._mcp_server, stateless=True, json_response=True,
+            security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=allowed_hosts),
+        )
         async with mgr.run():
             await mgr.handle_request(scope, receive, send)
 

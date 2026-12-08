@@ -206,7 +206,8 @@ class SqliteAgentStore:
             q += " and checkpoint_id<?"; args.append(before)
         q += " order by checkpoint_id desc"
         if limit:
-            q += f" limit {int(limit)}"
+            q += " limit ?"
+            args.append(int(limit))
         with self._lock:
             rows = self._db.execute(q, args).fetchall()
         keys = ("thread_id", "checkpoint_ns", "checkpoint_id", "parent_checkpoint_id", "type", "checkpoint", "metadata")
@@ -272,9 +273,8 @@ class PostgresAgentStore:
         self.counter["db"] = self.counter.get("db", 0) + 1
         if self._connect_fn is not None:
             return self._connect_fn()
-        import psycopg
-        from psycopg.rows import dict_row
-        return psycopg.connect(self.dsn, row_factory=dict_row, connect_timeout=max(int(self.timeout_s), 1))
+        from scripts.pg_adapters import pg_connection
+        return pg_connection(self.dsn, timeout_s=self.timeout_s)
 
     @staticmethod
     def _iso(val):
@@ -404,7 +404,8 @@ class PostgresAgentStore:
             args.append(before)
         q += " order by checkpoint_id desc"
         if limit:
-            q += f" limit {int(limit)}"
+            q += " limit %s"
+            args.append(int(limit))
         with self._connect() as conn:
             rows = conn.execute(q, args).fetchall()
         return [dict(r) for r in rows]

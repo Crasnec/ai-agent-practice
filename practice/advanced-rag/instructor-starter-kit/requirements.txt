@@ -83,6 +83,3 @@ websockets==15.0.1
 xxhash==4.1.0
 yarl==1.25.1
 zstandard==0.25.0
-
-
-psycopg[binary]==3.3.9
